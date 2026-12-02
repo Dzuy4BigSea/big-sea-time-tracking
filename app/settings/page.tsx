@@ -1,7 +1,7 @@
 import { redirect } from 'next/navigation'
 import { prisma } from '@/lib/prisma'
 import { requireUser } from '@/lib/session'
-import { can, type PermissionProfile } from '@/modules/shared/permissions'
+import { allows, can, type PermissionProfile } from '@/modules/shared/permissions'
 import { PreferencesForm } from '@/components/PreferencesForm'
 import { ModulesForm } from '@/components/ModulesForm'
 import { CategoryManager } from '@/components/CategoryManager'
@@ -12,7 +12,7 @@ export const dynamic = 'force-dynamic'
 
 export default async function SettingsPage() {
   const { accountId, permissionProfile, permissionOverrides } = await requireUser()
-  if (!can({ permissionProfile: permissionProfile as PermissionProfile, permissionOverrides }, 'edit_account_settings')) {
+  if (!allows({ permissionProfile: permissionProfile as PermissionProfile, permissionOverrides }, 'settings.account')) {
     redirect('/')
   }
 

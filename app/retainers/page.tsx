@@ -2,7 +2,7 @@ import { redirect } from 'next/navigation'
 import { prisma } from '@/lib/prisma'
 import { formatCents } from '@/lib/format'
 import { requireUser } from '@/lib/session'
-import { can, type PermissionProfile } from '@/modules/shared/permissions'
+import { allows, can, type PermissionProfile } from '@/modules/shared/permissions'
 import { requireModule } from '@/lib/modules'
 import { fixedFeeStatus } from '@/modules/invoicing/fixedFee'
 import { NewRetainerForm } from '@/components/NewRetainerForm'
@@ -14,7 +14,7 @@ const amt = 'w-24 rounded border border-gray-300 px-2 py-1 text-sm'
 
 export default async function RetainersPage() {
   const { accountId, permissionProfile, permissionOverrides } = await requireUser()
-  if (!can({ permissionProfile: permissionProfile as PermissionProfile, permissionOverrides }, 'manage_invoices')) {
+  if (!allows({ permissionProfile: permissionProfile as PermissionProfile, permissionOverrides }, 'retainers.manage')) {
     redirect('/')
   }
   await requireModule(accountId, 'invoices')

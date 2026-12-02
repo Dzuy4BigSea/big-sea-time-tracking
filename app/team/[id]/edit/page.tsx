@@ -2,7 +2,7 @@ import Link from 'next/link'
 import { notFound, redirect } from 'next/navigation'
 import { prisma } from '@/lib/prisma'
 import { requireUser } from '@/lib/session'
-import { can, type PermissionProfile } from '@/modules/shared/permissions'
+import { allows, can, type PermissionProfile } from '@/modules/shared/permissions'
 import { EditPersonForm } from '@/components/EditPersonForm'
 import { listEntities } from '@/lib/entities'
 
@@ -10,7 +10,7 @@ export const dynamic = 'force-dynamic'
 
 export default async function EditPersonPage({ params }: { params: { id: string } }) {
   const { accountId, permissionProfile, permissionOverrides } = await requireUser()
-  if (!can({ permissionProfile: permissionProfile as PermissionProfile, permissionOverrides }, 'manage_people')) {
+  if (!allows({ permissionProfile: permissionProfile as PermissionProfile, permissionOverrides }, 'people.manage')) {
     redirect('/team')
   }
 

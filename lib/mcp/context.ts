@@ -3,9 +3,10 @@ import type { CurrentUser } from '@/lib/session'
 import { getAccountClock } from '@/lib/accountClock'
 import { todayIn } from '@/lib/tz'
 import { addDays, parseYmd } from '@/lib/week'
-import { can, type Actor, type Capability, type PermissionProfile } from '@/modules/shared/permissions'
+import { allows, can, type Actor, type Capability, type PermissionProfile } from '@/modules/shared/permissions'
 import { forbidden, invalid } from '@/modules/mcp/errors'
 import type { ToolDef } from '@/modules/mcp/jsonrpc'
+import { type Scope, type PermissionKey } from '@/modules/shared/access'
 
 /** Per-request context for every tool: the token's user, resolved exactly like a UI session. */
 export interface McpContext {
@@ -32,6 +33,15 @@ export function has(ctx: McpContext, cap: Capability): boolean {
 
 export function requireCap(ctx: McpContext, cap: Capability, message: string): void {
   if (!can(ctx.actor, cap)) throw forbidden(message)
+}
+
+/** v2 permission check (specs/29): `key` reaching at least `min` (default everyone). */
+export function hasPermission(ctx: McpContext, key: PermissionKey, min: Scope = 'everyone'): boolean {
+  return allows(ctx.actor, key, min)
+}
+
+export function requirePermission(ctx: McpContext, key: PermissionKey, message: string, min: Scope = 'everyone'): void {
+  if (!allows(ctx.actor, key, min)) throw forbidden(message)
 }
 
 /** Today in the account timezone (date-only, UTC midnight) — never the server's UTC day. */

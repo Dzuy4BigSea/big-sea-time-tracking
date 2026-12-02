@@ -5,7 +5,7 @@ import { redirect } from 'next/navigation'
 import type { PaymentTerm } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
 import { requireUser } from '@/lib/session'
-import { can, type PermissionProfile } from '@/modules/shared/permissions'
+import { allows, can, type PermissionProfile } from '@/modules/shared/permissions'
 import {
   FIRST_ISSUE_DATE_ERROR,
   advanceIssueDate,
@@ -27,7 +27,7 @@ const TERMS: PaymentTerm[] = ['due_on_receipt', 'net_15', 'net_30', 'net_45', 'n
 
 async function requireInvoiceAdmin() {
   const actor = await requireUser()
-  if (!can({ permissionProfile: actor.permissionProfile as PermissionProfile, permissionOverrides: actor.permissionOverrides }, 'manage_invoices')) return null
+  if (!allows({ permissionProfile: actor.permissionProfile as PermissionProfile, permissionOverrides: actor.permissionOverrides }, 'recurring.manage')) return null
   return actor
 }
 

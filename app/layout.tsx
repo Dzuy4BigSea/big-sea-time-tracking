@@ -8,7 +8,7 @@ import { SiteFooter } from '@/components/SiteFooter'
 import { Shell } from '@/components/Shell'
 import { DriveExportNotice } from '@/components/DriveExportNotice'
 import { auth } from '@/auth'
-import { getCurrentUser, userCan } from '@/lib/session'
+import { userAllows, getCurrentUser, userCan } from '@/lib/session'
 import { getTopBarData } from '@/lib/topbar'
 import { getModules, DEFAULT_MODULES } from '@/lib/modules'
 import { getAccountClock } from '@/lib/accountClock'
@@ -49,8 +49,8 @@ export default async function RootLayout({ children }: { children: React.ReactNo
     accountId ? getAccountClock(accountId) : Promise.resolve({ timezone: DEFAULT_TIMEZONE }),
     getCurrentUser(),
   ])
-  const showInvoices = !!me && userCan(me, 'manage_invoices')
-  const showSettings = !!me && userCan(me, 'edit_account_settings')
+  const showInvoices = !!me && userAllows(me, 'invoices.view')
+  const showSettings = !!me && userAllows(me, 'settings.account')
 
   return (
     <html lang="en">

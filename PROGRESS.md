@@ -23,8 +23,10 @@ _Last updated: 2026-10-15._
 - **Permissions v2 ([spec 29](specs/29-permissions-v2.md)):** P1 built 2026-12-01: `modules/shared/access.ts`
   (35 `area.action` permissions × none/own/team/everyone, the 6 system roles), `can()` and `readAccess`
   now answer through it. `access.test.ts` proves identical access for every profile and 4,062 override
-  combinations (one documented edge case, spec 29 §5). P2 (Role table, split permissions, Settings → Roles)
-  is next, after Q1/Q5 in spec 29 §11.
+  combinations (one documented edge case, spec 29 §5). P2 built 2026-12-02: overrides stored as v2
+  (both shapes read), every server action and the billing / people / settings page, nav and MCP gates
+  check their own `area.action` key; no user-visible change. P3 (new Permissions tab + custom roles as
+  in Harvest) is next.
 
 ### 🧩 Project tasks managed only on Edit project (2026-10-15, branch `claude/laughing-ramanujan-exgc34`, not deployed)
 - The project detail page no longer has "Manage tasks on this project"; adding/removing tasks, billable flags and task

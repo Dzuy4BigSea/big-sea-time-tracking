@@ -6,7 +6,7 @@ import { requireModule } from '@/lib/modules'
 import { getAccountClock } from '@/lib/accountClock'
 import { todayIn } from '@/lib/tz'
 import { addDaysUtc, scheduleToForm, type RecurringFrequency } from '@/modules/invoicing/recurring'
-import { can, type PermissionProfile } from '@/modules/shared/permissions'
+import { allows, can, type PermissionProfile } from '@/modules/shared/permissions'
 import { RecurringTemplateForm, type TemplateLineRow } from '@/components/RecurringTemplateForm'
 import { ConfirmSubmit } from '@/components/ConfirmSubmit'
 import { deleteRecurringAction } from '@/app/recurring/actions'
@@ -24,7 +24,7 @@ interface StoredLine {
 /** Invoices > Recurring > template > "Edit recurring template" (specs/27 AC-REC-105). */
 export default async function EditRecurringPage({ params }: { params: { id: string } }) {
   const { accountId, permissionProfile, permissionOverrides } = await requireUser()
-  if (!can({ permissionProfile: permissionProfile as PermissionProfile, permissionOverrides }, 'manage_invoices')) redirect('/')
+  if (!allows({ permissionProfile: permissionProfile as PermissionProfile, permissionOverrides }, 'recurring.manage')) redirect('/')
   await requireModule(accountId, 'invoices')
 
   const [p, clock] = await Promise.all([

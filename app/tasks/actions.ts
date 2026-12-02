@@ -3,14 +3,14 @@
 import { revalidatePath } from 'next/cache'
 import { prisma } from '@/lib/prisma'
 import { requireUser } from '@/lib/session'
-import { can, type PermissionProfile } from '@/modules/shared/permissions'
+import { allows, can, type PermissionProfile } from '@/modules/shared/permissions'
 
 export type NewTaskState = { error?: string; ok?: boolean }
 export type EditTaskState = { error?: string; ok?: boolean }
 
 export async function createTaskAction(_prev: NewTaskState, formData: FormData): Promise<NewTaskState> {
   const { accountId, permissionProfile, permissionOverrides } = await requireUser()
-  if (!can({ permissionProfile: permissionProfile as PermissionProfile, permissionOverrides }, 'manage_tasks')) {
+  if (!allows({ permissionProfile: permissionProfile as PermissionProfile, permissionOverrides }, 'tasks.manage')) {
     return { error: 'You do not have permission to add tasks.' }
   }
 
@@ -38,7 +38,7 @@ export async function createTaskAction(_prev: NewTaskState, formData: FormData):
 /** Archive or restore a task (specs/03 — archive in-use tasks rather than delete). */
 export async function setTaskArchivedAction(formData: FormData): Promise<void> {
   const { accountId, permissionProfile, permissionOverrides } = await requireUser()
-  if (!can({ permissionProfile: permissionProfile as PermissionProfile, permissionOverrides }, 'manage_tasks')) return
+  if (!allows({ permissionProfile: permissionProfile as PermissionProfile, permissionOverrides }, 'tasks.manage')) return
   const id = String(formData.get('id') ?? '')
   const archived = String(formData.get('archived') ?? '') === 'on'
   const task = await prisma.task.findFirst({ where: { id, accountId }, select: { id: true } })
@@ -49,7 +49,7 @@ export async function setTaskArchivedAction(formData: FormData): Promise<void> {
 
 export async function updateTaskAction(_prev: EditTaskState, formData: FormData): Promise<EditTaskState> {
   const { accountId, permissionProfile, permissionOverrides } = await requireUser()
-  if (!can({ permissionProfile: permissionProfile as PermissionProfile, permissionOverrides }, 'manage_tasks')) {
+  if (!allows({ permissionProfile: permissionProfile as PermissionProfile, permissionOverrides }, 'tasks.manage')) {
     return { error: 'You do not have permission to edit tasks.' }
   }
 

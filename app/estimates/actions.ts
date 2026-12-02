@@ -5,7 +5,7 @@ import { redirect } from 'next/navigation'
 import { randomBytes } from 'node:crypto'
 import { prisma } from '@/lib/prisma'
 import { requireUser } from '@/lib/session'
-import { can, type PermissionProfile } from '@/modules/shared/permissions'
+import { allows, can, type PermissionProfile } from '@/modules/shared/permissions'
 import { getModules } from '@/lib/modules'
 import { computeTotals } from '@/modules/invoicing/totals'
 
@@ -18,7 +18,7 @@ const centsFrom = (raw: FormDataEntryValue | null): number | null => {
 
 async function requireEstimateAdmin() {
   const actor = await requireUser()
-  if (!can({ permissionProfile: actor.permissionProfile as PermissionProfile, permissionOverrides: actor.permissionOverrides }, 'manage_invoices')) return null
+  if (!allows({ permissionProfile: actor.permissionProfile as PermissionProfile, permissionOverrides: actor.permissionOverrides }, 'estimates.manage')) return null
   const modules = await getModules(actor.accountId)
   if (!modules.estimates) return null // AC-MOD: module off → no estimate mutations
   return actor

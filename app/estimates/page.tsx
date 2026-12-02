@@ -3,7 +3,7 @@ import { redirect } from 'next/navigation'
 import { prisma } from '@/lib/prisma'
 import { formatCents, formatDate } from '@/lib/format'
 import { requireUser } from '@/lib/session'
-import { can, type PermissionProfile } from '@/modules/shared/permissions'
+import { allows, can, type PermissionProfile } from '@/modules/shared/permissions'
 import { requireModule } from '@/lib/modules'
 import { NewEstimateForm } from '@/components/NewEstimateForm'
 
@@ -18,7 +18,7 @@ const STATUS_STYLE: Record<string, string> = {
 
 export default async function EstimatesPage() {
   const { accountId, permissionProfile, permissionOverrides } = await requireUser()
-  if (!can({ permissionProfile: permissionProfile as PermissionProfile, permissionOverrides }, 'manage_invoices')) redirect('/')
+  if (!allows({ permissionProfile: permissionProfile as PermissionProfile, permissionOverrides }, 'estimates.manage')) redirect('/')
   await requireModule(accountId, 'estimates')
 
   const [estimates, clients] = await Promise.all([

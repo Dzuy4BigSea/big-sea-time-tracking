@@ -1,7 +1,7 @@
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
 import { prisma } from '@/lib/prisma'
-import { requireCapability } from '@/lib/session'
+import { requirePermission, requireCapability } from '@/lib/session'
 import { requireModule } from '@/lib/modules'
 import { formatCents } from '@/lib/format'
 import { fixedFeeStatus } from '@/modules/invoicing/fixedFee'
@@ -18,7 +18,7 @@ const hours = (min: number) => (min / 60).toFixed(2)
  * for the remaining uninvoiced fee (their hours stay uninvoiced hours); billable expenses are added.
  */
 export default async function GenerateInvoicePage({ searchParams }: { searchParams: { clientId?: string; error?: string } }) {
-  const { accountId } = await requireCapability('manage_invoices')
+  const { accountId } = await requirePermission('invoices.edit')
   await requireModule(accountId, 'invoices')
   const clientId = searchParams.clientId ?? ''
   const client = await prisma.client.findFirst({ where: { id: clientId, accountId }, select: { id: true, name: true, currency: true } })

@@ -8,7 +8,7 @@ import * as React from 'react'
 import { prisma } from '@/lib/prisma'
 import type { CurrentUser } from '@/lib/session'
 import type { Actor, PermissionProfile } from '@/modules/shared/permissions'
-import { can, isCapabilityScoped } from '@/modules/shared/permissions'
+import { allows, can, isCapabilityScoped } from '@/modules/shared/permissions'
 import { timeReadScope, type TimeReadFilter } from '@/modules/shared/readAccess'
 import { canActFor, canActForOthers, LOGGABLE_PROJECT_WHERE } from '@/modules/time/actingFor'
 
@@ -96,7 +96,7 @@ const managedProjectIdList = perRequest(async (accountId: string, userId: string
  * `track_own_time` (every profile has it; an admin can revoke it per person).
  */
 export async function mayActForOnProject(current: CurrentUser, targetUserId: string, projectId: string): Promise<boolean> {
-  if (targetUserId === current.userId) return can(actorOf(current), 'track_own_time')
+  if (targetUserId === current.userId) return allows(actorOf(current), 'time.edit', 'own')
   if (!(await mayActFor(current, targetUserId))) return false
   const managed = await managedProjectIdsFor(current)
   return managed === null || managed.has(projectId)

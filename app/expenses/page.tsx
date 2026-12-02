@@ -5,7 +5,7 @@ import { formatCents } from '@/lib/format'
 import { requireUser } from '@/lib/session'
 import { getAccountClock } from '@/lib/accountClock'
 import { todayYmdIn } from '@/lib/tz'
-import { can, type PermissionProfile } from '@/modules/shared/permissions'
+import { allows, can, type PermissionProfile } from '@/modules/shared/permissions'
 import { requireModule } from '@/lib/modules'
 import { listActablePeople, loggableProjectsFor, managedProjectIdsFor, resolveSubjectUserId } from '@/lib/timesheetSubject'
 import { NewExpenseForm } from '@/components/NewExpenseForm'
@@ -36,7 +36,7 @@ export default async function ExpensesPage({ searchParams }: { searchParams: { u
   const isSelf = userId === current.userId
   const weekStartsOn = clock.weekStartsOn
   const before = parseYmd(searchParams.before)
-  const canManageSettings = can({ permissionProfile: permissionProfile as PermissionProfile, permissionOverrides }, 'edit_account_settings')
+  const canManageSettings = allows({ permissionProfile: permissionProfile as PermissionProfile, permissionOverrides }, 'settings.account')
 
   // Bounded to one person (and, after the probe, to whole weeks of one page): never the full table.
   const scope = { accountId, userId, ...(before ? { spentDate: { lt: before } } : {}) }

@@ -18,16 +18,23 @@ import {
 describe('computeOverrides (Permissions tab)', () => {
   it('returns no overrides when checked === profile defaults', () => {
     const base = ALL_CAPABILITIES.filter((c) => baseHas('project_manager', c))
-    expect(computeOverrides('project_manager', base)).toEqual({})
+    expect(computeOverrides('project_manager', base)).toBeNull()
   })
-  it('records a grant for a capability above the profile', () => {
+  it('stores a capability above the profile as the v2 scopes it means', () => {
     const base = ALL_CAPABILITIES.filter((c) => baseHas('member', c))
-    expect(computeOverrides('member', [...base, 'manage_invoices'])).toEqual({ grant: ['manage_invoices'] })
+    expect(computeOverrides('member', [...base, 'manage_invoices'])).toEqual({
+      v: 2,
+      scopes: {
+        'invoices.view': 'everyone', 'invoices.edit': 'everyone', 'invoices.send': 'everyone', 'invoices.payments': 'everyone',
+        'invoices.delete': 'everyone', 'estimates.manage': 'everyone', 'retainers.manage': 'everyone', 'recurring.manage': 'everyone',
+        'settings.activity_log': 'everyone',
+      },
+    })
   })
-  it('records a revoke for a capability removed from the profile', () => {
+  it('stores a capability removed from the profile as v2 scopes', () => {
     const base = ALL_CAPABILITIES.filter((c) => baseHas('administrator', c))
     const without = base.filter((c) => c !== 'view_cost_rates')
-    expect(computeOverrides('administrator', without)).toEqual({ revoke: ['view_cost_rates'] })
+    expect(computeOverrides('administrator', without)).toEqual({ v: 2, scopes: { 'rates.cost.view': 'none', 'rates.cost.set': 'none' } })
   })
   it('round-trips through can(): computed overrides reproduce the checked set', () => {
     const checked: Capability[] = ['track_own_time', 'manage_invoices', 'run_account_reports']

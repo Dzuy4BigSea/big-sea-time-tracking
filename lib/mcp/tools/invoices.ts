@@ -13,7 +13,7 @@ import { obj, str, id, ids, date, num, int, bool, type Prop } from '@/modules/mc
 import { notFound, invalid } from '@/modules/mcp/errors'
 import { filterFingerprint, offsetFromCursor, encodeCursor } from '@/modules/mcp/cursor'
 import { amountOf, centsFromAmount, harvestInvoiceState, paymentTermFrom, TERM_DAYS, ymdOf } from '@/modules/mcp/format'
-import { accountToday, dateArg, requireCap, limitOf, MAX_LIMIT, type Tool, type McpContext } from '../context'
+import { requirePermission, accountToday, dateArg, requireCap, limitOf, MAX_LIMIT, type Tool, type McpContext } from '../context'
 
 const NO_INVOICE_PERMISSION = 'You do not have permission to manage invoices (Track2 shows invoices only to people who can manage them).'
 
@@ -123,7 +123,7 @@ const listInvoices: Tool = {
   }),
   write: false,
   async handler(args, ctx) {
-    requireCap(ctx, 'manage_invoices', NO_INVOICE_PERMISSION)
+    requirePermission(ctx, 'invoices.view', NO_INVOICE_PERMISSION)
     const today = await accountToday(ctx)
     const limit = limitOf(args.limit)
     const status = args.status as string | undefined
@@ -168,7 +168,7 @@ const getInvoice: Tool = {
   inputSchema: obj({ id: id('Invoice id.') }, ['id']),
   write: false,
   async handler(args, ctx) {
-    requireCap(ctx, 'manage_invoices', NO_INVOICE_PERMISSION)
+    requirePermission(ctx, 'invoices.view', NO_INVOICE_PERMISSION)
     return invoiceDetail(ctx, String(args.id))
   },
 }
@@ -231,7 +231,7 @@ const createInvoice: Tool = {
   inputSchema: obj({ client_id: id('Client id the invoice is for (required).'), line_items: { type: 'array', description: 'Invoice line items.', items: lineItemSchema }, ...headerProps }, ['client_id']),
   write: true,
   async handler(args, ctx) {
-    requireCap(ctx, 'manage_invoices', NO_INVOICE_PERMISSION)
+    requirePermission(ctx, 'invoices.edit', NO_INVOICE_PERMISSION)
     const { accountId } = ctx.user
     const client = await prisma.client.findFirst({ where: { id: String(args.client_id), accountId }, select: { id: true, name: true, currency: true, entityId: true } })
     if (!client) throw notFound('Client')
@@ -320,7 +320,7 @@ const createInvoiceFromTrackedTime: Tool = {
   ),
   write: true,
   async handler(args, ctx) {
-    requireCap(ctx, 'manage_invoices', NO_INVOICE_PERMISSION)
+    requirePermission(ctx, 'invoices.edit', NO_INVOICE_PERMISSION)
     const { accountId } = ctx.user
     const time = args.time as { summary_type: string; from?: string; to?: string } | undefined
     const expenses = args.expenses as { from?: string; to?: string } | undefined

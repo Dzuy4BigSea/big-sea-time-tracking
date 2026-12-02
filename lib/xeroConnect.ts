@@ -5,7 +5,7 @@ import { prisma } from '@/lib/prisma'
 import { resolveAppUrl } from '@/lib/appUrl'
 import { encryptSecret, isEncryptionConfigured } from '@/lib/crypto'
 import { decryptSecretMap, logSync, xeroTokenLockKey } from '@/lib/integrations'
-import { userCan, type CurrentUser } from '@/lib/session'
+import { userAllows, userCan, type CurrentUser } from '@/lib/session'
 import { resolveXeroApp, XERO_CALLBACK_PATH, xeroScopes, type XeroConnectError } from '@/modules/integrations/xeroOAuth'
 
 /**
@@ -37,7 +37,7 @@ export function xeroOAuthConfig(env: Record<string, string | undefined> = proces
 }
 
 export function canManageIntegrations(me: CurrentUser): boolean {
-  return userCan(me, 'edit_account_settings')
+  return userAllows(me, 'settings.integrations')
 }
 
 /** The company (business entity) in the user's account, or null. */

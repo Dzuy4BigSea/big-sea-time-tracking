@@ -14,7 +14,8 @@ import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { join, relative, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { ACTION_POLICY, type ActionGuard } from './actionPolicy'
-import { ALL_CAPABILITIES, ALL_PROFILES, can, projectManagementScoped, type Capability, type PermissionProfile } from './permissions'
+import { ALL_CAPABILITIES, ALL_PROFILES, allows, scopeOf, type Actor, type PermissionOverrides, type PermissionProfile } from './permissions'
+import { ALL_PERMISSION_KEYS, PERMISSIONS, type PermissionKey, type Scope } from './access'
 
 const ROOT = fileURLToPath(new URL('../..', import.meta.url))
 const APP = join(ROOT, 'app')
@@ -68,7 +69,8 @@ const found: Found[] = walk(APP)
     return [...fns.entries()].filter(([, f]) => f.exported).map(([name]) => ({ key: `${rel}#${name}`, file: rel, evidence: evidence(fns, name) }))
   })
 
-const isCap = (g: ActionGuard): g is Extract<ActionGuard, { cap: Capability }> => 'cap' in g
+const isPerm = (g: ActionGuard): g is PermGuard => 'perm' in g
+type PermGuard = Extract<ActionGuard, { perm: PermissionKey }>
 const AUTH = /\b(requireUser|getCurrentUser)\(/
 
 describe('server-action policy coverage', () => {
@@ -85,33 +87,45 @@ describe('server-action policy coverage', () => {
     const keys = new Set(found.map((f) => f.key))
     expect(Object.keys(ACTION_POLICY).filter((k) => !keys.has(k))).toEqual([])
   })
+
+  it('every declared permission exists in the catalog', () => {
+    for (const g of Object.values(ACTION_POLICY).filter(isPerm)) {
+      for (const k of [g.perm, ...(g.also ?? [])]) expect(PERMISSIONS, k).toHaveProperty([k])
+    }
+  })
 })
 
-describe('server-action enforcement (static)', () => {
+describe('server-action enforcement (static, specs/29 AC-PERM-006)', () => {
   for (const f of found) {
     const g = ACTION_POLICY[f.key]
     if (!g) continue
-    it(`${f.key} → ${isCap(g) ? [g.cap, ...(g.also ?? [])].join(' + ') : Object.keys(g)[0]}`, () => {
+    it(`${f.key} → ${isPerm(g) ? [g.perm, ...(g.also ?? [])].join(' + ') + (g.min ? ` (≥ ${g.min})` : '') : Object.keys(g)[0]}`, () => {
       if ('public' in g) return
       expect(f.evidence, 'must authenticate').toMatch(AUTH)
-      if (isCap(g)) {
-        for (const c of [g.cap, ...(g.also ?? [])]) expect(f.evidence, `must check '${c}'`).toContain(`'${c}'`)
-        if (g.scope === 'managed_projects') expect(f.evidence, 'must scope Project Managers').toContain('projectManagementScoped(')
+      if (isPerm(g)) {
+        for (const k of [g.perm, ...(g.also ?? [])]) expect(f.evidence, `must check '${k}'`).toContain(`'${k}'`)
+        // A team-scoped permission must be narrowed to the resource (e.g. a project they manage).
+        if (g.min === 'team') expect(f.evidence, 'must handle the team scope').toContain(`'team'`)
       }
       if ('self' in g) expect(f.evidence, 'must re-authorize the subject').toMatch(/\b(mayActForOnProject|resolveSubjectUserId)\(/)
       if ('owner' in g) expect(f.evidence, 'must scope to the signed-in user').toMatch(/\buserId\b/)
     })
   }
 
-  it('no server action compares profile names directly (overrides would be ignored); use can()', () => {
+  it('no server action compares profile names directly (overrides would be ignored); use allows()', () => {
     const offenders = found.filter((f) => /permissionProfile\s*[!=]==\s*'/.test(f.evidence)).map((f) => f.key)
+    expect(offenders).toEqual([])
+  })
+
+  it('no server action checks a v1 capability any more (they check v2 permission keys)', () => {
+    const offenders = found.filter((f) => ALL_CAPABILITIES.some((c) => f.evidence.includes(`'${c}'`))).map((f) => f.key)
     expect(offenders).toEqual([])
   })
 })
 
 // ---------------------------------------------------------------------------
 // Who should be able to do what. Written in business terms, independently of the policy file:
-// if either the policy or the profile grid drifts, this table catches it.
+// if either the policy or the built-in roles drift, this table catches it.
 // ---------------------------------------------------------------------------
 
 const P = (...ps: PermissionProfile[]) => ps
@@ -133,16 +147,12 @@ const EXPECTED: [RegExp, PermissionProfile[], string][] = [
   [/^(settings|expenses)\//, ADMIN, 'Account settings'],
 ]
 
-const capEntries = Object.entries(ACTION_POLICY).filter((e): e is [string, Extract<ActionGuard, { cap: Capability }>] => isCap(e[1]))
-const actor = (permissionProfile: PermissionProfile, permissionOverrides?: { grant?: Capability[]; revoke?: Capability[] }) => ({
-  permissionProfile,
-  permissionOverrides,
-})
-const allowed = (g: Extract<ActionGuard, { cap: Capability }>, a: ReturnType<typeof actor>) =>
-  [g.cap, ...(g.also ?? [])].every((c) => can(a, c))
+const permEntries = Object.entries(ACTION_POLICY).filter((e): e is [string, PermGuard] => isPerm(e[1]))
+const actor = (permissionProfile: PermissionProfile, permissionOverrides?: PermissionOverrides): Actor => ({ permissionProfile, permissionOverrides })
+const allowed = (g: PermGuard, a: Actor) => [g.perm, ...(g.also ?? [])].every((k) => allows(a, k, g.min ?? 'everyone'))
 
 describe('role × function access matrix', () => {
-  for (const [key, g] of capEntries) {
+  for (const [key, g] of permEntries) {
     const rule = EXPECTED.find(([re]) => re.test(key))
     it(`${g.feature} (${key})`, () => {
       expect(rule, `no expected-access rule matches ${key}`).toBeDefined()
@@ -151,43 +161,54 @@ describe('role × function access matrix', () => {
     })
   }
 
-  it('Project Managers manage only their own projects; everyone else with the capability is account-wide', () => {
-    expect(projectManagementScoped(actor('project_manager'))).toBe(true)
-    for (const p of ['executive_manager', 'administrator'] as PermissionProfile[]) expect(projectManagementScoped(actor(p))).toBe(false)
+  it('Project Managers edit only projects they manage; everyone else with the permission is account-wide', () => {
+    expect(scopeOf(actor('project_manager'), 'projects.edit')).toBe('team')
+    for (const p of ['executive_manager', 'administrator'] as PermissionProfile[]) expect(scopeOf(actor(p), 'projects.edit')).toBe('everyone')
   })
 
   it('every profile may track their own time and expenses (self actions)', () => {
-    for (const p of ALL_PROFILES) expect(can(actor(p), 'track_own_time')).toBe(true)
+    for (const p of ALL_PROFILES) expect(allows(actor(p), 'time.edit', 'own')).toBe(true)
   })
 })
 
 describe('overrides apply uniformly to every function', () => {
-  for (const [key, g] of capEntries) {
-    const needed = [g.cap, ...(g.also ?? [])]
-    it(`${key}: a Member granted ${needed.join(' + ')} gains it; an Administrator revoked ${g.cap} loses it`, () => {
+  for (const [key, g] of permEntries) {
+    const needed = [g.perm, ...(g.also ?? [])]
+    it(`${key}: a Member given ${needed.join(' + ')} gains it; an Administrator without ${g.perm} loses it`, () => {
+      const grant = Object.fromEntries(needed.map((k) => [k, 'everyone' as Scope]))
       expect(allowed(g, actor('member'))).toBe(false)
-      expect(allowed(g, actor('member', { grant: needed }))).toBe(true)
-      expect(allowed(g, actor('administrator', { revoke: [g.cap] }))).toBe(false)
+      expect(allowed(g, actor('member', { v: 2, scopes: grant }))).toBe(true)
+      expect(allowed(g, actor('administrator', { v: 2, scopes: { [g.perm]: 'none' } }))).toBe(false)
     })
   }
 })
 
 // ---------------------------------------------------------------------------
-// Dead capabilities: a toggle on the Permissions tab that nothing enforces is a lie to the admin.
+// Dead permissions: a setting that nothing enforces is a lie to the admin (specs/29 AC-PERM-005).
 // ---------------------------------------------------------------------------
 
-/** Capabilities shown on the Permissions tab that no code path checks yet (remove when built). */
-const NOT_YET_ENFORCED: Capability[] = ['approve_timesheets']
+/**
+ * Catalog permissions no code checks by key yet, with how they are enforced today. Remove an entry
+ * when its key is checked directly (the test fails until you do, so the list can't go stale).
+ */
+const NOT_CHECKED_BY_KEY: Partial<Record<PermissionKey, string>> = {
+  'time.approve': 'Timesheet approval module not built (P5)',
+  'settings.roles': 'Custom roles arrive in P3',
+  'projects.view_progress': 'Equals the time.view scope in readAccess (seesWholeProject) until P3 makes it separate',
+  'people.view': 'Team overview hours follow the time.view scope until P3',
+  'reports.export': 'Exports still check run_account_reports through the can() shim (maps 1:1)',
+  'reports.profitability': 'Profitability still checks run_account_reports through the can() shim (maps 1:1)',
+}
 
-describe('every capability is enforced somewhere', () => {
+describe('every permission is enforced somewhere', () => {
   const sources = ['app', 'lib', 'modules', 'components']
     .flatMap((d) => walk(join(ROOT, d)))
     .filter((p) => /\.tsx?$/.test(p) && !/\.test\.tsx?$/.test(p) && !/[\\/]modules[\\/]shared[\\/](permissions|actionPolicy|access)\.ts$/.test(p))
     .map((p) => readFileSync(p, 'utf8'))
     .join('\n')
 
-  it('lists exactly the capabilities that are not checked anywhere', () => {
-    const unused = ALL_CAPABILITIES.filter((c) => !sources.includes(`'${c}'`))
-    expect(new Set(unused)).toEqual(new Set(NOT_YET_ENFORCED))
+  it('lists exactly the permissions that no code checks by key', () => {
+    const unchecked = ALL_PERMISSION_KEYS.filter((k) => !sources.includes(`'${k}'`))
+    expect(new Set(unchecked)).toEqual(new Set(Object.keys(NOT_CHECKED_BY_KEY)))
   })
 })

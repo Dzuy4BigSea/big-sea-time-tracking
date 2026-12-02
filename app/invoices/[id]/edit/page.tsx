@@ -3,7 +3,7 @@ import { notFound, redirect } from 'next/navigation'
 import { prisma } from '@/lib/prisma'
 import { requireUser } from '@/lib/session'
 import { requireModule } from '@/lib/modules'
-import { can, type PermissionProfile } from '@/modules/shared/permissions'
+import { allows, can, type PermissionProfile } from '@/modules/shared/permissions'
 import { ymd } from '@/lib/week'
 import { EditInvoiceForm } from '@/components/EditInvoiceForm'
 import { type FixedFeeContextView } from '@/components/FixedFeeProjectContext'
@@ -20,7 +20,7 @@ export const dynamic = 'force-dynamic'
 export default async function EditInvoicePage({ params }: { params: { id: string } }) {
   const { accountId, permissionProfile, permissionOverrides } = await requireUser()
   await requireModule(accountId, 'invoices')
-  if (!can({ permissionProfile: permissionProfile as PermissionProfile, permissionOverrides }, 'manage_invoices')) redirect(`/invoices/${params.id}`)
+  if (!allows({ permissionProfile: permissionProfile as PermissionProfile, permissionOverrides }, 'invoices.edit')) redirect(`/invoices/${params.id}`)
 
   const invoice = await prisma.invoice.findFirst({
     where: { id: params.id, accountId },

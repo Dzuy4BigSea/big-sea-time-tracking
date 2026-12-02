@@ -3,7 +3,7 @@ import { redirect } from 'next/navigation'
 import { headers } from 'next/headers'
 import { prisma } from '@/lib/prisma'
 import { requireUser } from '@/lib/session'
-import { can, type PermissionProfile } from '@/modules/shared/permissions'
+import { allows, can, type PermissionProfile } from '@/modules/shared/permissions'
 import { isEncryptionConfigured } from '@/lib/crypto'
 import { getConnectionViewsDetailed, type DetailedConnectionView } from '@/lib/integrations'
 import { PROVIDERS } from '@/lib/integration-registry'
@@ -28,7 +28,7 @@ const toViewProps = (v: DetailedConnectionView | undefined): ConnectionViewProps
 
 export default async function IntegrationsSettingsPage({ searchParams }: { searchParams: { company?: string; xero?: string; xeroError?: string } }) {
   const { accountId, permissionProfile, permissionOverrides } = await requireUser()
-  if (!can({ permissionProfile: permissionProfile as PermissionProfile, permissionOverrides }, 'edit_account_settings')) {
+  if (!allows({ permissionProfile: permissionProfile as PermissionProfile, permissionOverrides }, 'settings.integrations')) {
     redirect('/')
   }
 

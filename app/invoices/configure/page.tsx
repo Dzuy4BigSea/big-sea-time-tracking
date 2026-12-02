@@ -2,7 +2,7 @@ import Link from 'next/link'
 import { prisma } from '@/lib/prisma'
 import { requireUser } from '@/lib/session'
 import { requireModule } from '@/lib/modules'
-import { can, type PermissionProfile } from '@/modules/shared/permissions'
+import { allows, can, type PermissionProfile } from '@/modules/shared/permissions'
 import { getInvoiceLabels } from '@/lib/invoiceLabels'
 import { getMessageTemplate, MESSAGE_KINDS } from '@/lib/messageTemplates'
 import { InvoiceLabelsForm } from '@/components/InvoiceLabelsForm'
@@ -35,10 +35,7 @@ const SECTIONS = [
 export default async function ConfigurePage({ searchParams }: { searchParams: { section?: string; company?: string } }) {
   const actor = await requireUser()
   await requireModule(actor.accountId, 'invoices')
-  const canEdit = can(
-    { permissionProfile: actor.permissionProfile as PermissionProfile, permissionOverrides: actor.permissionOverrides },
-    'edit_account_settings',
-  )
+  const canEdit = allows({ permissionProfile: actor.permissionProfile as PermissionProfile, permissionOverrides: actor.permissionOverrides }, 'settings.invoice_config')
   const section = SECTIONS.some((s) => s.key === searchParams.section) ? searchParams.section! : 'labels'
 
   const entities = await prisma.businessEntity.findMany({

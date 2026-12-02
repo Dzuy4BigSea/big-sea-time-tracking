@@ -85,8 +85,11 @@ Without these the code works, but parts of the trail stay empty. Steps in OPS.md
 - [ ] **Permissions v2** ([spec 29](specs/29-permissions-v2.md)): answer Q2, Q3, Q4, Q6 in §11 (Team
   overview for Members, Accounting and others' expenses, manager billable rates, timesheet approvals
   timing). Q1 and Q5 answered 2026-12-01: custom roles exactly as Harvest (fixed built-in roles, templates,
-  Administrators only, no limit). P1 (engine) is built; P2 (v2 override storage, split permissions) needs
-  no further answers.
+  Administrators only, no limit). P1 and P2 are built; P3 (new Permissions tab + custom roles) is next.
+- [ ] **Convert stored permission overrides to v2** (optional, Dzuy, after deploying P2): dry run
+  `npx tsx --tsconfig scripts/tsconfig.scripts.json scripts/convert-permission-overrides.ts`, check the
+  output, then re-run with `--apply`. It skips any row whose access would change. Needed before P3 drops
+  the v1 reader.
 
 ## 4. Cutover (once there's a date)
 - [ ] Final Harvest → Track2 sync (MIGRATION-RUNBOOK.md). Needs the production `DATABASE_URL` on a

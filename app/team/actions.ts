@@ -6,17 +6,7 @@ import type { PermissionProfile as DbProfile, UserType as DbUserType } from '@pr
 import { Prisma } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
 import { requireUser } from '@/lib/session'
-import {
-  can,
-  checkAccessChange,
-  checkSecurityChange,
-  computeOverrides,
-  ALL_CAPABILITIES,
-  PROFILE_LABELS,
-  type Capability,
-  type PermissionOverrides,
-  type PermissionProfile,
-} from '@/modules/shared/permissions'
+import { allows, can, checkAccessChange, checkSecurityChange, computeOverrides, ALL_CAPABILITIES, PROFILE_LABELS, type Capability, type PermissionOverrides, type PermissionProfile } from '@/modules/shared/permissions'
 import { validEntityId } from '@/lib/entities'
 import { writeAudit } from '@/lib/audit'
 import { revokeMachineAccess } from '@/lib/revokeMachineAccess'
@@ -38,7 +28,7 @@ const TYPES: DbUserType[] = ['employee', 'contractor']
 
 export async function createPersonAction(_prev: NewPersonState, formData: FormData): Promise<NewPersonState> {
   const { accountId, permissionProfile, permissionOverrides } = await requireUser()
-  if (!can({ permissionProfile: permissionProfile as PermissionProfile, permissionOverrides }, 'manage_people')) {
+  if (!allows({ permissionProfile: permissionProfile as PermissionProfile, permissionOverrides }, 'people.manage')) {
     return { error: 'You do not have permission to add people.' }
   }
 
@@ -93,7 +83,7 @@ export async function createPersonAction(_prev: NewPersonState, formData: FormDa
 /** Basic info tab — name, type, capacity, home company (specs/17 team detail). */
 export async function updatePersonBasicAction(_prev: EditPersonState, formData: FormData): Promise<EditPersonState> {
   const { accountId, permissionProfile, permissionOverrides } = await requireUser()
-  if (!can({ permissionProfile: permissionProfile as PermissionProfile, permissionOverrides }, 'manage_people')) {
+  if (!allows({ permissionProfile: permissionProfile as PermissionProfile, permissionOverrides }, 'people.edit_basic')) {
     return { error: 'You do not have permission to edit people.' }
   }
   const id = String(formData.get('id') ?? '')
@@ -122,7 +112,7 @@ export async function updatePersonBasicAction(_prev: EditPersonState, formData: 
 /** Permissions tab — access level (profile) + granular ability overrides (specs/17). */
 export async function updatePersonPermissionsAction(_prev: EditPersonState, formData: FormData): Promise<EditPersonState> {
   const { userId: selfId, accountId, permissionProfile, permissionOverrides } = await requireUser()
-  if (!can({ permissionProfile: permissionProfile as PermissionProfile, permissionOverrides }, 'manage_people')) {
+  if (!allows({ permissionProfile: permissionProfile as PermissionProfile, permissionOverrides }, 'people.permissions')) {
     return { error: 'You do not have permission to change access.' }
   }
   const id = String(formData.get('id') ?? '')
@@ -139,7 +129,7 @@ export async function updatePersonPermissionsAction(_prev: EditPersonState, form
   }
   const checked = formData.getAll('cap').map(String).filter((c): c is Capability => (ALL_CAPABILITIES as string[]).includes(c))
   const overrides = computeOverrides(profile, checked)
-  const hasOverrides = (overrides.grant?.length ?? 0) + (overrides.revoke?.length ?? 0) > 0
+  const hasOverrides = overrides !== null
   // No escalation: only administrators assign Administrator or edit people who hold more than they
   // do, and nobody can grant a capability they don't hold themselves.
   const accessError = checkAccessChange(
@@ -152,7 +142,7 @@ export async function updatePersonPermissionsAction(_prev: EditPersonState, form
     where: { id, accountId },
     data: {
       permissionProfile: profile,
-      permissionOverrides: hasOverrides ? (overrides as Prisma.InputJsonValue) : Prisma.JsonNull,
+      permissionOverrides: hasOverrides ? (overrides as unknown as Prisma.InputJsonValue) : Prisma.JsonNull,
     },
   })
   await writeAudit({ accountId, actorUserId: selfId, entityType: 'user', entityId: id, action: 'update', summary: `Access set to ${PROFILE_LABELS[profile]}${hasOverrides ? ' (customized)' : ''}` })
@@ -165,7 +155,7 @@ export async function updatePersonPermissionsAction(_prev: EditPersonState, form
 
 async function teamAdmin() {
   const actor = await requireUser()
-  if (!can({ permissionProfile: actor.permissionProfile as PermissionProfile, permissionOverrides: actor.permissionOverrides }, 'manage_people')) return null
+  if (!allows({ permissionProfile: actor.permissionProfile as PermissionProfile, permissionOverrides: actor.permissionOverrides }, 'people.manage')) return null
   return actor
 }
 
@@ -259,14 +249,16 @@ const rateCents = (raw: FormDataEntryValue | null): number | null => {
 export async function addPersonRateAction(_prev: EditPersonState, formData: FormData): Promise<EditPersonState> {
   const { accountId, permissionProfile, permissionOverrides } = await requireUser()
   const actor = { permissionProfile: permissionProfile as PermissionProfile, permissionOverrides }
-  if (!can(actor, 'set_rates')) return { error: 'You do not have permission to set rates.' }
+  if (!allows(actor, 'rates.billable.set') && !allows(actor, 'rates.cost.set')) return { error: 'You do not have permission to set rates.' }
   const id = String(formData.get('id') ?? '')
   const kind = String(formData.get('kind') ?? '')
   const cents = rateCents(formData.get('rate'))
   const startRaw = String(formData.get('startDate') ?? '').trim()
   const startDate = startRaw ? new Date(`${startRaw}T00:00:00.000Z`) : null
   if (cents == null) return { error: 'Enter a valid rate.' }
-  if (kind === 'cost' && !can(actor, 'view_cost_rates')) return { error: 'You do not have permission to set cost rates.' }
+  if (kind === 'cost' ? !allows(actor, 'rates.cost.set') : !allows(actor, 'rates.billable.set')) {
+    return { error: `You do not have permission to set ${kind === 'cost' ? 'cost' : 'billable'} rates.` }
+  }
   const user = await prisma.user.findFirst({ where: { id, accountId }, select: { id: true } })
   if (!user) return { error: 'Person not found.' }
   if (kind === 'cost') {
@@ -282,7 +274,7 @@ export async function addPersonRateAction(_prev: EditPersonState, formData: Form
 
 export async function updatePersonSecurityAction(_prev: EditPersonState, formData: FormData): Promise<EditPersonState> {
   const { userId: selfId, accountId, permissionProfile, permissionOverrides } = await requireUser()
-  if (!can({ permissionProfile: permissionProfile as PermissionProfile, permissionOverrides }, 'manage_people')) {
+  if (!allows({ permissionProfile: permissionProfile as PermissionProfile, permissionOverrides }, 'people.security')) {
     return { error: 'You do not have permission to change security settings.' }
   }
   const id = String(formData.get('id') ?? '')
@@ -323,7 +315,7 @@ export async function updatePersonSecurityAction(_prev: EditPersonState, formDat
 
 export async function updatePersonAction(_prev: EditPersonState, formData: FormData): Promise<EditPersonState> {
   const { userId: selfId, accountId, permissionProfile, permissionOverrides } = await requireUser()
-  if (!can({ permissionProfile: permissionProfile as PermissionProfile, permissionOverrides }, 'manage_people')) {
+  if (!allows({ permissionProfile: permissionProfile as PermissionProfile, permissionOverrides }, 'people.manage')) {
     return { error: 'You do not have permission to edit people.' }
   }
 
@@ -353,6 +345,9 @@ export async function updatePersonAction(_prev: EditPersonState, formData: FormD
   if (id === selfId && profile !== user.permissionProfile) return { error: 'You can’t change your own access level.' }
   const actorP = { permissionProfile: permissionProfile as PermissionProfile, permissionOverrides }
   const targetP = { permissionProfile: user.permissionProfile, permissionOverrides: user.permissionOverrides as PermissionOverrides | null }
+  if (!allows(actorP, 'people.permissions') || !allows(actorP, 'people.security')) {
+    return { error: 'You do not have permission to change access or sign-in details.' }
+  }
   const guardError =
     checkAccessChange(actorP, targetP, { permissionProfile: profile, permissionOverrides: targetP.permissionOverrides }) ??
     checkSecurityChange(actorP, targetP, id === selfId)
@@ -387,7 +382,7 @@ export async function updatePersonAction(_prev: EditPersonState, formData: FormD
 
 async function peopleAssigner() {
   const actor = await requireUser()
-  if (!can({ permissionProfile: actor.permissionProfile as PermissionProfile, permissionOverrides: actor.permissionOverrides }, 'edit_account_settings')) return null
+  if (!allows({ permissionProfile: actor.permissionProfile as PermissionProfile, permissionOverrides: actor.permissionOverrides }, 'people.assign_managers')) return null
   return actor
 }
 
@@ -463,7 +458,7 @@ export async function togglePinAction(formData: FormData): Promise<void> {
 export async function setPersonArchivedAction(formData: FormData): Promise<void> {
   const { userId: selfId, accountId, permissionProfile, permissionOverrides } = await requireUser()
   const actor = { permissionProfile: permissionProfile as PermissionProfile, permissionOverrides }
-  if (!can(actor, 'manage_people')) return
+  if (!allows(actor, 'people.manage')) return
   const id = String(formData.get('userId') ?? '')
   const archive = String(formData.get('archive') ?? '') === '1'
   const [user, account] = await Promise.all([

@@ -5,7 +5,7 @@ import { formatCents, formatDate } from '@/lib/format'
 import { requireUser } from '@/lib/session'
 import { getAccountClock } from '@/lib/accountClock'
 import { todayYmdIn } from '@/lib/tz'
-import { can, type PermissionProfile } from '@/modules/shared/permissions'
+import { allows, can, type PermissionProfile } from '@/modules/shared/permissions'
 import { requireModule } from '@/lib/modules'
 import { cadenceLabel, isCompleted, matchesRecurringSearch, type RecurringFrequency } from '@/modules/invoicing/recurring'
 import { RecurringLimitForm } from '@/components/RecurringLimitForm'
@@ -18,7 +18,7 @@ export const dynamic = 'force-dynamic'
 
 export default async function RecurringPage({ searchParams }: { searchParams: { q?: string } }) {
   const { accountId, permissionProfile, permissionOverrides } = await requireUser()
-  if (!can({ permissionProfile: permissionProfile as PermissionProfile, permissionOverrides }, 'manage_invoices')) {
+  if (!allows({ permissionProfile: permissionProfile as PermissionProfile, permissionOverrides }, 'recurring.manage')) {
     redirect('/')
   }
   await requireModule(accountId, 'invoices')

@@ -5,7 +5,8 @@ import { redirect } from 'next/navigation'
 import type { ProjectType, BillableRateMethod, BudgetMethod } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
 import { requireUser } from '@/lib/session'
-import { can, projectManagementScoped, type Capability, type PermissionProfile } from '@/modules/shared/permissions'
+import { allows, scopeOf, type PermissionProfile } from '@/modules/shared/permissions'
+import type { PermissionKey } from '@/modules/shared/access'
 import { validEntityId } from '@/lib/entities'
 import { normalizeProjectNotes } from '@/modules/projects/notes'
 
@@ -19,7 +20,7 @@ const centsFrom = (raw: FormDataEntryValue | null): number | null => {
 
 export async function createProjectAction(_prev: NewProjectState, formData: FormData): Promise<NewProjectState> {
   const { userId, accountId, permissionProfile, permissionOverrides } = await requireUser()
-  if (!can({ permissionProfile: permissionProfile as PermissionProfile, permissionOverrides }, 'manage_projects')) {
+  if (!allows({ permissionProfile: permissionProfile as PermissionProfile, permissionOverrides }, 'projects.create')) {
     return { error: 'You do not have permission to add projects.' }
   }
 
@@ -115,17 +116,14 @@ export async function createProjectAction(_prev: NewProjectState, formData: Form
 
 export async function updateProjectAction(_prev: EditProjectState, formData: FormData): Promise<EditProjectState> {
   const { userId, accountId, permissionProfile, permissionOverrides } = await requireUser()
-  if (!can({ permissionProfile: permissionProfile as PermissionProfile, permissionOverrides }, 'manage_projects')) {
-    return { error: 'You do not have permission to edit projects.' }
-  }
+  // projects.edit: everyone, or team = only projects this person actively manages.
+  const edit = scopeOf({ permissionProfile: permissionProfile as PermissionProfile, permissionOverrides }, 'projects.edit')
+  if (edit === 'none') return { error: 'You do not have permission to edit projects.' }
 
   const id = String(formData.get('id') ?? '')
   const project = await prisma.project.findFirst({ where: { id, accountId }, select: { id: true } })
   if (!project) return { error: 'Project not found.' }
-  if (
-    projectManagementScoped({ permissionProfile: permissionProfile as PermissionProfile, permissionOverrides }) &&
-    !(await managesProject(accountId, userId, id))
-  ) {
+  if (edit === 'team' && !(await managesProject(accountId, userId, id))) {
     return { error: 'You can only edit projects you manage.' }
   }
   const entityId = await validEntityId(accountId, String(formData.get('entityId') ?? ''))
@@ -197,18 +195,18 @@ function revalidateProjectTeam(projectId: string) {
 }
 
 /**
- * The actor, if they may manage this project's setup: they need manage_projects (plus `extra`, e.g.
- * set_rates) and, for Project Managers, an active PM assignment on this very project — a PM can't
- * reach (or make themselves PM on) projects they don't manage.
+ * The actor, if they may manage this project's setup: `projects.edit` (plus `extra`, e.g.
+ * rates.billable.set). A `team` scope on either means an active PM assignment on this very project is
+ * required — a PM can't reach (or make themselves PM on) projects they don't manage.
  */
-async function requireProjectManager(projectId: string, extra?: Capability) {
+async function requireProjectManager(projectId: string, extra?: PermissionKey) {
   const actor = await requireUser()
   const a = { permissionProfile: actor.permissionProfile as PermissionProfile, permissionOverrides: actor.permissionOverrides }
-  if (!can(a, 'manage_projects')) return null
-  if (extra && !can(a, extra)) return null
+  const scopes = [scopeOf(a, 'projects.edit'), ...(extra ? [scopeOf(a, extra)] : [])]
+  if (scopes.includes('none') || scopes.includes('own')) return null
   const project = await prisma.project.findFirst({ where: { id: projectId, accountId: actor.accountId }, select: { id: true } })
   if (!project) return null
-  if (projectManagementScoped(a) && !(await managesProject(actor.accountId, actor.userId, projectId))) return null
+  if (scopes.includes('team') && !(await managesProject(actor.accountId, actor.userId, projectId))) return null
   return actor
 }
 
@@ -284,7 +282,7 @@ export async function setProjectUserRateAction(formData: FormData): Promise<void
   const projectId = String(formData.get('projectId') ?? '')
   const userId = String(formData.get('userId') ?? '')
   // Rates are a money decision (specs/03): need set_rates on top of managing the project.
-  const actor = await requireProjectManager(projectId, 'set_rates')
+  const actor = await requireProjectManager(projectId, 'rates.billable.set')
   if (!actor) return
   await prisma.projectUserAssignment.updateMany({
     where: { projectId, userId, accountId: actor.accountId },
@@ -331,7 +329,7 @@ export async function toggleProjectTaskBillableAction(formData: FormData): Promi
 export async function setProjectTaskRateAction(formData: FormData): Promise<void> {
   const projectId = String(formData.get('projectId') ?? '')
   const taskId = String(formData.get('taskId') ?? '')
-  const actor = await requireProjectManager(projectId, 'set_rates')
+  const actor = await requireProjectManager(projectId, 'rates.billable.set')
   if (!actor) return
   await prisma.projectTaskAssignment.updateMany({
     where: { projectId, taskId, accountId: actor.accountId },

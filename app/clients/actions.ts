@@ -4,7 +4,7 @@ import { revalidatePath } from 'next/cache'
 import { redirect } from 'next/navigation'
 import { prisma } from '@/lib/prisma'
 import { requireUser } from '@/lib/session'
-import { can, type PermissionProfile } from '@/modules/shared/permissions'
+import { allows, can, type PermissionProfile } from '@/modules/shared/permissions'
 import { validEntityId } from '@/lib/entities'
 import { parseContactForm } from '@/modules/clients/contactInput'
 
@@ -17,7 +17,7 @@ export async function createClientAction(_prev: NewClientState, formData: FormDa
   const { accountId, permissionProfile, permissionOverrides } = await requireUser()
 
   // Permission gate (defense in depth — the form is also hidden for those who can't).
-  if (!can({ permissionProfile: permissionProfile as PermissionProfile, permissionOverrides }, 'manage_clients')) {
+  if (!allows({ permissionProfile: permissionProfile as PermissionProfile, permissionOverrides }, 'clients.manage')) {
     return { error: 'You do not have permission to add clients.' }
   }
 
@@ -68,7 +68,7 @@ export async function createClientAction(_prev: NewClientState, formData: FormDa
 
 export async function updateClientAction(_prev: EditClientState, formData: FormData): Promise<EditClientState> {
   const { accountId, permissionProfile, permissionOverrides } = await requireUser()
-  if (!can({ permissionProfile: permissionProfile as PermissionProfile, permissionOverrides }, 'manage_clients')) {
+  if (!allows({ permissionProfile: permissionProfile as PermissionProfile, permissionOverrides }, 'clients.manage')) {
     return { error: 'You do not have permission to edit clients.' }
   }
 
@@ -108,7 +108,7 @@ export async function updateClientAction(_prev: EditClientState, formData: FormD
 
 async function clientAdmin(clientId: string) {
   const { accountId, permissionProfile, permissionOverrides } = await requireUser()
-  if (!can({ permissionProfile: permissionProfile as PermissionProfile, permissionOverrides }, 'manage_clients')) return null
+  if (!allows({ permissionProfile: permissionProfile as PermissionProfile, permissionOverrides }, 'clients.manage')) return null
   const client = await prisma.client.findFirst({ where: { id: clientId, accountId }, select: { id: true } })
   return client ? accountId : null
 }
@@ -176,7 +176,7 @@ export async function toggleInvoiceRecipientAction(formData: FormData): Promise<
 /** Archive or restore a client (specs/03). */
 export async function setClientArchivedAction(formData: FormData): Promise<void> {
   const { accountId, permissionProfile, permissionOverrides } = await requireUser()
-  if (!can({ permissionProfile: permissionProfile as PermissionProfile, permissionOverrides }, 'manage_clients')) return
+  if (!allows({ permissionProfile: permissionProfile as PermissionProfile, permissionOverrides }, 'clients.manage')) return
   const id = String(formData.get('id') ?? '')
   const archived = String(formData.get('archived') ?? '') === 'on'
   const client = await prisma.client.findFirst({ where: { id, accountId }, select: { id: true } })

@@ -10,7 +10,7 @@ import { filterFingerprint, offsetFromCursor, encodeCursor } from '@/modules/mcp
 import { matchesSearch, matchesPrefix } from '@/modules/mcp/search'
 import { amountOf, centsFromAmount } from '@/modules/mcp/format'
 import { canSeeRates } from '@/modules/mcp/scope'
-import { has, requireCap, type Tool, type McpContext } from '../context'
+import { hasPermission, has, requireCap, type Tool, type McpContext } from '../context'
 
 const PAGE = 100
 const CURRENCIES = ['USD', 'EUR', 'GBP', 'CAD', 'AUD'] // same list as the client form (app/clients/actions.ts)
@@ -334,7 +334,7 @@ const listUsers: Tool = {
   }),
   write: false,
   async handler(args, ctx) {
-    const seeAll = has(ctx, 'manage_people')
+    const seeAll = hasPermission(ctx, 'people.manage')
     const rows = await prisma.user.findMany({
       where: { accountId: ctx.user.accountId, ...(args.is_active !== undefined ? { isActive: args.is_active as boolean } : {}) },
       select: {

@@ -6,7 +6,7 @@ import bcrypt from 'bcryptjs'
 import { Prisma, type IntegrationProvider } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
 import { requireUser } from '@/lib/session'
-import { can, type PermissionProfile } from '@/modules/shared/permissions'
+import { allows, can, type PermissionProfile } from '@/modules/shared/permissions'
 import { encryptSecret, isEncryptionConfigured } from '@/lib/crypto'
 import { providerDef, type ProviderKey } from '@/lib/integration-registry'
 import { getConnectionWithSecrets, logSync, xeroTokenLockKey } from '@/lib/integrations'
@@ -17,7 +17,7 @@ export type IntegrationState = { error?: string; ok?: boolean }
 
 async function requireIntegrationsAdmin() {
   const actor = await requireUser()
-  if (!can({ permissionProfile: actor.permissionProfile as PermissionProfile, permissionOverrides: actor.permissionOverrides }, 'edit_account_settings')) return null
+  if (!allows({ permissionProfile: actor.permissionProfile as PermissionProfile, permissionOverrides: actor.permissionOverrides }, 'settings.integrations')) return null
   return actor
 }
 

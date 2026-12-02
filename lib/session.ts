@@ -2,7 +2,8 @@ import { cache } from 'react'
 import { notFound, redirect } from 'next/navigation'
 import { auth } from '@/auth'
 import { prisma } from '@/lib/prisma'
-import { can, type Capability, type PermissionOverrides, type PermissionProfile } from '@/modules/shared/permissions'
+import { allows, can, type Capability, type PermissionOverrides, type PermissionProfile } from '@/modules/shared/permissions'
+import type { PermissionKey, Scope } from '@/modules/shared/access'
 
 export interface CurrentUser {
   userId: string
@@ -61,6 +62,18 @@ export function userCan(u: CurrentUser, capability: Capability): boolean {
 export async function requireCapability(capability: Capability): Promise<CurrentUser> {
   const u = await requireUser()
   if (!userCan(u, capability)) notFound()
+  return u
+}
+
+/** Does the signed-in user hold v2 permission `key` reaching at least `min` (specs/29)? */
+export function userAllows(u: CurrentUser, key: PermissionKey, min: Scope = 'everyone'): boolean {
+  return allows({ permissionProfile: u.permissionProfile as PermissionProfile, permissionOverrides: u.permissionOverrides }, key, min)
+}
+
+/** Page read-gate on a v2 permission: requireUser + `key`, else a 404. Server components only. */
+export async function requirePermission(key: PermissionKey, min: Scope = 'everyone'): Promise<CurrentUser> {
+  const u = await requireUser()
+  if (!userAllows(u, key, min)) notFound()
   return u
 }
 

@@ -2,7 +2,7 @@ import Link from 'next/link'
 import { redirect } from 'next/navigation'
 import { prisma } from '@/lib/prisma'
 import { requireUser } from '@/lib/session'
-import { can, type PermissionProfile } from '@/modules/shared/permissions'
+import { allows, can, type PermissionProfile } from '@/modules/shared/permissions'
 import { EXPORT_TABLES, type ExportTableKey } from '@/modules/export/fullExport'
 
 export const dynamic = 'force-dynamic'
@@ -10,7 +10,7 @@ export const dynamic = 'force-dynamic'
 /** Settings → Data export: a full copy of the account's data, one CSV per table (admins only). */
 export default async function DataExportPage() {
   const { accountId, permissionProfile, permissionOverrides } = await requireUser()
-  if (!can({ permissionProfile: permissionProfile as PermissionProfile, permissionOverrides }, 'edit_account_settings')) redirect('/')
+  if (!allows({ permissionProfile: permissionProfile as PermissionProfile, permissionOverrides }, 'settings.data')) redirect('/')
 
   const w = { where: { accountId } }
   const [timeEntries, invoices, lineItems, payments, clients, contacts, projects, people, expenses] = await Promise.all([

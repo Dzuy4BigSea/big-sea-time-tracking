@@ -1,5 +1,5 @@
 import { prisma } from '@/lib/prisma'
-import { getCurrentUser, userCan } from '@/lib/session'
+import { userAllows, getCurrentUser, userCan } from '@/lib/session'
 import { toCsv, csvResponse } from '@/lib/csv'
 import { invoiceIdsForQuery, invoiceNumbers, findEvents } from '@/lib/activityLog'
 import { parseFilters, CSV_HEADERS, csvRow, type Cursor } from '@/modules/observability/eventQuery'
@@ -13,7 +13,7 @@ const MAX_ROWS = 20_000
 export async function GET(req: Request) {
   const me = await getCurrentUser()
   if (!me) return new Response('Unauthorized', { status: 401 })
-  if (!userCan(me, 'edit_account_settings') && !userCan(me, 'manage_invoices')) return new Response('Forbidden', { status: 403 })
+  if (!userAllows(me, 'settings.activity_log')) return new Response('Forbidden', { status: 403 })
 
   const account = await prisma.account.findUnique({ where: { id: me.accountId }, select: { timezone: true } })
   const params = Object.fromEntries(new URL(req.url).searchParams)

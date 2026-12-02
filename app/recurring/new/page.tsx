@@ -6,7 +6,7 @@ import { requireModule } from '@/lib/modules'
 import { getAccountClock } from '@/lib/accountClock'
 import { todayIn } from '@/lib/tz'
 import { addDaysUtc } from '@/modules/invoicing/recurring'
-import { can, type PermissionProfile } from '@/modules/shared/permissions'
+import { allows, can, type PermissionProfile } from '@/modules/shared/permissions'
 import { RecurringTemplateForm } from '@/components/RecurringTemplateForm'
 
 export const dynamic = 'force-dynamic'
@@ -14,7 +14,7 @@ export const dynamic = 'force-dynamic'
 /** Invoices > Recurring > "+ New recurring invoice" (specs/27). */
 export default async function NewRecurringPage({ searchParams }: { searchParams: { client?: string } }) {
   const { accountId, permissionProfile, permissionOverrides } = await requireUser()
-  if (!can({ permissionProfile: permissionProfile as PermissionProfile, permissionOverrides }, 'manage_invoices')) redirect('/')
+  if (!allows({ permissionProfile: permissionProfile as PermissionProfile, permissionOverrides }, 'recurring.manage')) redirect('/')
   await requireModule(accountId, 'invoices')
 
   const [clients, clock] = await Promise.all([

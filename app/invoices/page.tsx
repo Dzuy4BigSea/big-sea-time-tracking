@@ -12,7 +12,7 @@ import { openGeneratePickerAction } from '@/app/invoices/actions'
 import { createBlankInvoiceAction } from '@/app/invoices/[id]/edit/actions'
 import { ClickableRow } from '@/components/ClickableRow'
 import { ColumnChart } from '@/components/ColumnChart'
-import { requireCapability } from '@/lib/session'
+import { requirePermission, requireCapability } from '@/lib/session'
 import { requireModule } from '@/lib/modules'
 
 export const dynamic = 'force-dynamic'
@@ -53,7 +53,7 @@ export default async function InvoicesPage({
   searchParams: { nothing?: string; error?: string; year?: string; view?: string; q?: string; client?: string; period?: string; status?: string; sort?: string; dir?: string; page?: string }
 }) {
   // Invoices are visible only with manage_invoices (Harvest: PMs/members don't see invoices).
-  const { accountId } = await requireCapability('manage_invoices')
+  const { accountId } = await requirePermission('invoices.view')
   await requireModule(accountId, 'invoices')
 
   // The account's calendar day: Late starts the day after the due date there (AC-STAT-001).

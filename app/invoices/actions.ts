@@ -13,12 +13,13 @@ import { copyInvoiceToXero, copyPaymentToXero, syncInvoiceToXero } from '@/modul
 import type { XeroInvoiceOutcome } from '@/modules/integrations/xeroSyncCore'
 import { parseYmd } from '@/lib/week'
 import { requireUser, type CurrentUser } from '@/lib/session'
-import { can, type PermissionProfile } from '@/modules/shared/permissions'
+import { allows, can, type PermissionProfile } from '@/modules/shared/permissions'
 import { writeAudit } from '@/lib/audit'
 import { formatCents } from '@/lib/format'
 import { resolveAppUrl } from '@/lib/appUrl'
 import { sendReceipt, sendReminder, emailInvoiceToClient } from '@/modules/email/invoiceEmails'
 import { recordInvoiceEvent, traced } from '@/modules/observability/invoiceTrace'
+import { type PermissionKey } from '@/modules/shared/access'
 
 export type PaymentState = { error?: string; ok?: boolean }
 
@@ -63,9 +64,9 @@ function baseUrl(): string {
  * Permission guard shared by every mutating invoice action: the actor must hold
  * `manage_invoices` (enforced server-side, not just hidden in the UI). Returns null when refused.
  */
-async function requireInvoiceManager(): Promise<CurrentUser | null> {
+async function requireInvoiceManager(key: PermissionKey): Promise<CurrentUser | null> {
   const actor = await requireUser()
-  if (!can({ permissionProfile: actor.permissionProfile as PermissionProfile, permissionOverrides: actor.permissionOverrides }, 'manage_invoices')) return null
+  if (!allows({ permissionProfile: actor.permissionProfile as PermissionProfile, permissionOverrides: actor.permissionOverrides }, key)) return null
   return actor
 }
 
@@ -85,7 +86,7 @@ export async function openGeneratePickerAction(formData: FormData): Promise<void
 const isUniqueViolation = (e: unknown) => e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002'
 
 export async function recordPaymentAction(_prev: PaymentState, formData: FormData): Promise<PaymentState> {
-  const actor = await requireInvoiceManager()
+  const actor = await requireInvoiceManager('invoices.payments')
   if (!actor) return { error: NOT_PERMITTED }
   const { accountId, userId } = actor
   const invoiceId = String(formData.get('invoiceId') ?? '')
@@ -122,7 +123,7 @@ export async function recordPaymentAction(_prev: PaymentState, formData: FormDat
 
 /** Remove a recorded payment and re-derive the invoice status (paid → open) — AC-INV-011. */
 export async function deletePaymentAction(formData: FormData): Promise<void> {
-  const actor = await requireInvoiceManager()
+  const actor = await requireInvoiceManager('invoices.payments')
   if (!actor) return
   const { accountId, userId } = actor
   const paymentId = String(formData.get('paymentId') ?? '')
@@ -146,7 +147,7 @@ export async function deletePaymentAction(formData: FormData): Promise<void> {
 }
 
 export async function generateInvoiceAction(formData: FormData): Promise<void> {
-  const actor = await requireInvoiceManager()
+  const actor = await requireInvoiceManager('invoices.edit')
   if (!actor) failTo('/invoices', NOT_PERMITTED)
   const { accountId, userId } = actor
   const clientId = String(formData.get('clientId') ?? '')
@@ -176,7 +177,7 @@ export async function generateInvoiceAction(formData: FormData): Promise<void> {
 
 export async function sendInvoiceAction(formData: FormData): Promise<void> {
   const invoiceId = String(formData.get('invoiceId') ?? '')
-  const actor = await requireInvoiceManager()
+  const actor = await requireInvoiceManager('invoices.send')
   if (!actor) failTo(`/invoices/${invoiceId}`, NOT_PERMITTED)
   const { accountId, userId } = actor
   if (!invoiceId || !(await ownsInvoice(invoiceId, accountId))) return
@@ -212,7 +213,7 @@ export async function sendInvoiceAction(formData: FormData): Promise<void> {
 
 export async function markDraftAction(formData: FormData): Promise<void> {
   const invoiceId = String(formData.get('invoiceId') ?? '')
-  const actor = await requireInvoiceManager()
+  const actor = await requireInvoiceManager('invoices.send')
   if (!actor) failTo(`/invoices/${invoiceId}`, NOT_PERMITTED)
   const { accountId, userId } = actor
   if (!invoiceId || !(await ownsInvoice(invoiceId, accountId))) return
@@ -230,7 +231,7 @@ export async function markDraftAction(formData: FormData): Promise<void> {
 
 export async function writeOffInvoiceAction(formData: FormData): Promise<void> {
   const invoiceId = String(formData.get('invoiceId') ?? '')
-  const actor = await requireInvoiceManager()
+  const actor = await requireInvoiceManager('invoices.payments')
   if (!actor) failTo(`/invoices/${invoiceId}`, NOT_PERMITTED)
   const { accountId, userId } = actor
   if (!invoiceId || !(await ownsInvoice(invoiceId, accountId))) return
@@ -248,7 +249,7 @@ export async function writeOffInvoiceAction(formData: FormData): Promise<void> {
 
 export async function reopenInvoiceAction(formData: FormData): Promise<void> {
   const invoiceId = String(formData.get('invoiceId') ?? '')
-  const actor = await requireInvoiceManager()
+  const actor = await requireInvoiceManager('invoices.payments')
   if (!actor) failTo(`/invoices/${invoiceId}`, NOT_PERMITTED)
   const { accountId, userId } = actor
   if (!invoiceId || !(await ownsInvoice(invoiceId, accountId))) return
@@ -267,7 +268,7 @@ export async function reopenInvoiceAction(formData: FormData): Promise<void> {
 /** Manually (re)copy an invoice to Xero — the Actions-menu counterpart to the auto-copy on send. */
 export async function copyToXeroAction(formData: FormData): Promise<void> {
   const invoiceId = String(formData.get('invoiceId') ?? '')
-  const actor = await requireInvoiceManager()
+  const actor = await requireInvoiceManager('invoices.send')
   if (!actor) failTo(`/invoices/${invoiceId}`, NOT_PERMITTED)
   const { accountId, userId } = actor
   if (!invoiceId || !(await ownsInvoice(invoiceId, accountId))) return
@@ -286,7 +287,7 @@ export async function copyToXeroAction(formData: FormData): Promise<void> {
 /** Re-email a sent invoice to the client (no state change); records activity + re-syncs Xero. */
 export async function resendInvoiceAction(formData: FormData): Promise<void> {
   const invoiceId = String(formData.get('invoiceId') ?? '')
-  const actor = await requireInvoiceManager()
+  const actor = await requireInvoiceManager('invoices.send')
   if (!actor) failTo(`/invoices/${invoiceId}`, NOT_PERMITTED)
   const { accountId, userId } = actor
   if (!invoiceId || !(await ownsInvoice(invoiceId, accountId))) return
@@ -309,7 +310,7 @@ export async function resendInvoiceAction(formData: FormData): Promise<void> {
 /** Manually send a payment reminder to the client (spec 15 E3). */
 export async function sendReminderAction(formData: FormData): Promise<void> {
   const invoiceId = String(formData.get('invoiceId') ?? '')
-  const actor = await requireInvoiceManager()
+  const actor = await requireInvoiceManager('invoices.send')
   if (!actor) failTo(`/invoices/${invoiceId}`, NOT_PERMITTED)
   const { accountId, userId } = actor
   if (!invoiceId || !(await ownsInvoice(invoiceId, accountId))) return
@@ -328,7 +329,7 @@ export async function sendReminderAction(formData: FormData): Promise<void> {
 /** Duplicate an invoice as a new draft (copies header + line items; new number/token, unpaid). */
 export async function duplicateInvoiceAction(formData: FormData): Promise<void> {
   const invoiceId = String(formData.get('invoiceId') ?? '')
-  const actor = await requireInvoiceManager()
+  const actor = await requireInvoiceManager('invoices.edit')
   if (!actor) failTo(`/invoices/${invoiceId}`, NOT_PERMITTED)
   const { accountId, userId } = actor
   if (!invoiceId || !(await ownsInvoice(invoiceId, accountId))) return
@@ -383,7 +384,7 @@ export async function duplicateInvoiceAction(formData: FormData): Promise<void> 
 
 export async function deleteInvoiceAction(formData: FormData): Promise<void> {
   const invoiceId = String(formData.get('invoiceId') ?? '')
-  const actor = await requireInvoiceManager()
+  const actor = await requireInvoiceManager('invoices.delete')
   if (!actor) failTo(`/invoices/${invoiceId}`, NOT_PERMITTED)
   const { accountId, userId } = actor
   if (!invoiceId || !(await ownsInvoice(invoiceId, accountId))) return

@@ -1,7 +1,7 @@
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
 import { prisma } from '@/lib/prisma'
-import { userCan } from '@/lib/session'
+import { userAllows, userCan } from '@/lib/session'
 import { requireActivityLogViewer, invoiceIdsForQuery, invoiceNumbers, findEvents } from '@/lib/activityLog'
 import { parseFilters, decodeCursor, pageOf, filtersToQuery, buildEventWhere, PAGE_SIZE, PROBLEMS_DAYS, SOURCES } from '@/modules/observability/eventQuery'
 import { SOURCE_LABEL } from '@/modules/observability/invoiceTraceSummary'
@@ -21,7 +21,7 @@ export default async function ActivityLogPage({ searchParams }: { searchParams: 
   const me = await requireActivityLogViewer()
   if (!me) notFound()
   const { accountId } = me
-  const isAdmin = userCan(me, 'edit_account_settings')
+  const isAdmin = userAllows(me, 'settings.integrations')
 
   const account = await prisma.account.findUnique({ where: { id: accountId }, select: { timezone: true } })
   const tz = account?.timezone ?? 'America/New_York'

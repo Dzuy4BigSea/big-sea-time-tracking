@@ -8,7 +8,7 @@ import { timeReadFilterFor } from '@/lib/timesheetSubject'
 import { canSeeInvoiceMoney, canSeeRates, seesWholeProject, timeReadSql } from '@/modules/shared/readAccess'
 import { getModules } from '@/lib/modules'
 import { BADGE_STYLES, BADGE_LABEL } from '@/lib/labels'
-import { can, type PermissionProfile } from '@/modules/shared/permissions'
+import { allows, can, type PermissionProfile } from '@/modules/shared/permissions'
 import { defaultPeriodFor, resolveTimeframe, timeframeQuery, endExclusive, buildHref, type Timeframe, type WeekStart } from '@/modules/shared/timeframe'
 import { parseSort, sortRows, type SortState } from '@/modules/reports/sort'
 import { displayBadge, type StoredStatus } from '@/modules/invoicing/invoiceState'
@@ -362,7 +362,7 @@ export default async function ProjectDetailPage({
       {tab === 'invoices' && showInvoices && (
         <InvoicesTab
           pid={pid} clientId={project.clientId} accountId={accountId} tf={tf} basePath={basePath} now={now}
-          canInvoice={can(perm, 'manage_invoices')} keep={{ tab }}
+          canInvoice={allows(perm, 'invoices.edit')} keep={{ tab }}
         />
       )}
     </div>

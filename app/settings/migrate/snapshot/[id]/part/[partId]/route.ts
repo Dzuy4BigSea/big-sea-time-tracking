@@ -1,13 +1,13 @@
 import { prisma } from '@/lib/prisma'
 import { requireUser } from '@/lib/session'
-import { can, type PermissionProfile } from '@/modules/shared/permissions'
+import { allows, can, type PermissionProfile } from '@/modules/shared/permissions'
 
 export const dynamic = 'force-dynamic'
 
 /** Download a single backup part's raw rows (bounded to one resource/year). Admin, account-scoped. */
 export async function GET(_req: Request, { params }: { params: { id: string; partId: string } }) {
   const { accountId, permissionProfile, permissionOverrides } = await requireUser()
-  if (!can({ permissionProfile: permissionProfile as PermissionProfile, permissionOverrides }, 'edit_account_settings')) {
+  if (!allows({ permissionProfile: permissionProfile as PermissionProfile, permissionOverrides }, 'settings.data')) {
     return new Response('Forbidden', { status: 403 })
   }
   const part = await prisma.migrationSnapshotPart.findFirst({

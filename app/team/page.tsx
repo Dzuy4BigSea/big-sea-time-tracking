@@ -6,7 +6,7 @@ import { timeReadFilterFor } from '@/lib/timesheetSubject'
 import { timeReadWhere } from '@/modules/shared/readAccess'
 import { getAccountClock } from '@/lib/accountClock'
 import { todayIn } from '@/lib/tz'
-import { can, type PermissionProfile } from '@/modules/shared/permissions'
+import { allows, can, type PermissionProfile } from '@/modules/shared/permissions'
 import { requireModule } from '@/lib/modules'
 import { NewPersonForm } from '@/components/NewPersonForm'
 import { EntityChip } from '@/components/EntitySelect'
@@ -64,7 +64,7 @@ export default async function TeamPage({
   // Weekly hours / utilization follow the read scope (others' time needs view_edit_others_time or reports).
   const f = await timeReadFilterFor(me)
   await requireModule(accountId, 'team')
-  const canManage = can({ permissionProfile: permissionProfile as PermissionProfile, permissionOverrides }, 'manage_people')
+  const canManage = allows({ permissionProfile: permissionProfile as PermissionProfile, permissionOverrides }, 'people.manage')
 
   const tab = searchParams.tab === 'assignments' ? 'assignments' : 'members'
   const showArchived = searchParams.archived === '1'

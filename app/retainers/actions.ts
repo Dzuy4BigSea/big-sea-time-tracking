@@ -3,7 +3,7 @@
 import { revalidatePath } from 'next/cache'
 import { prisma } from '@/lib/prisma'
 import { requireUser } from '@/lib/session'
-import { can, type PermissionProfile } from '@/modules/shared/permissions'
+import { allows, can, type PermissionProfile } from '@/modules/shared/permissions'
 import { planDeposit, planDrawdown } from '@/modules/invoicing/retainer'
 
 export type RetainerState = { error?: string; ok?: boolean }
@@ -15,7 +15,7 @@ const centsFrom = (raw: FormDataEntryValue | null): number | null => {
 
 async function requireInvoiceAdmin() {
   const actor = await requireUser()
-  if (!can({ permissionProfile: actor.permissionProfile as PermissionProfile, permissionOverrides: actor.permissionOverrides }, 'manage_invoices')) return null
+  if (!allows({ permissionProfile: actor.permissionProfile as PermissionProfile, permissionOverrides: actor.permissionOverrides }, 'retainers.manage')) return null
   return actor
 }
 

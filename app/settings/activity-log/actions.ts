@@ -1,7 +1,7 @@
 'use server'
 
 import { revalidatePath } from 'next/cache'
-import { requireUser, userCan } from '@/lib/session'
+import { userAllows, requireUser, userCan } from '@/lib/session'
 import { runAccountHealth } from '@/modules/observability/healthRunner'
 
 export interface RunChecksState {
@@ -18,7 +18,7 @@ export interface RunChecksState {
  */
 export async function runChecksNowAction(_prev: RunChecksState, _form: FormData): Promise<RunChecksState> {
   const me = await requireUser()
-  if (!userCan(me, 'edit_account_settings')) return { error: 'Only account admins can run the checks.' }
+  if (!userAllows(me, 'settings.integrations')) return { error: 'Only account admins can run the checks.' }
   try {
     const h = await runAccountHealth(me.accountId, { source: 'app', alert: false })
     revalidatePath('/settings/activity-log')

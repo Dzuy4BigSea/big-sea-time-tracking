@@ -5,20 +5,7 @@ import { requireUser } from '@/lib/session'
 import { getAccountClock } from '@/lib/accountClock'
 import { todayYmdIn } from '@/lib/tz'
 import { requireModule } from '@/lib/modules'
-import {
-  can,
-  baseHas,
-  baseScoped,
-  ALL_PROFILES,
-  ALL_CAPABILITIES,
-  CAPABILITY_GROUPS,
-  CAPABILITY_LABELS,
-  PROFILE_LABELS,
-  PROFILE_DESCRIPTIONS,
-  type PermissionProfile,
-  type PermissionOverrides,
-  type Capability,
-} from '@/modules/shared/permissions'
+import { allows, can, baseHas, baseScoped, ALL_PROFILES, ALL_CAPABILITIES, CAPABILITY_GROUPS, CAPABILITY_LABELS, PROFILE_LABELS, PROFILE_DESCRIPTIONS, type PermissionProfile, type PermissionOverrides, type Capability } from '@/modules/shared/permissions'
 import { listEntities } from '@/lib/entities'
 import { formatCents, formatDate } from '@/lib/format'
 import { PersonBasicForm } from '@/components/PersonBasicForm'
@@ -81,7 +68,7 @@ export default async function TeamMemberPage({
 }) {
   const { accountId, userId, permissionProfile, permissionOverrides } = await requireUser()
   await requireModule(accountId, 'team')
-  if (!can({ permissionProfile: permissionProfile as PermissionProfile, permissionOverrides }, 'manage_people')) redirect('/team')
+  if (!allows({ permissionProfile: permissionProfile as PermissionProfile, permissionOverrides }, 'people.edit_basic')) redirect('/team')
 
   const [person, entities, clock] = await Promise.all([
     prisma.user.findFirst({
@@ -107,8 +94,8 @@ export default async function TeamMemberPage({
   const initials = `${person.firstName[0] ?? ''}${person.lastName[0] ?? ''}`.toUpperCase()
   const entityOpts = entities.map((e) => ({ id: e.id, name: e.name, code: e.code }))
   const actor = { permissionProfile: permissionProfile as PermissionProfile, permissionOverrides }
-  const canSetRates = can(actor, 'set_rates')
-  const canViewCost = can(actor, 'view_cost_rates')
+  const canSetRates = allows(actor, 'rates.billable.set')
+  const canViewCost = allows(actor, 'rates.cost.view')
 
   // Per-tab data (fetched only for the active tab).
   const projectsData =
@@ -171,7 +158,7 @@ export default async function TeamMemberPage({
       : null
 
   // Harvest "Assigned people": who this manager oversees, and which managers oversee this person.
-  const canAssignPeople = can(actor, 'edit_account_settings')
+  const canAssignPeople = allows(actor, 'people.assign_managers')
   const holdsAssigned = canHoldAssignedPeople(person.permissionProfile)
   const assignedData =
     tab === 'people'

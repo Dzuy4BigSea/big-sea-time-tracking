@@ -1,6 +1,6 @@
 # 29 — Permissions v2: roles, areas and scopes
 
-Status: **P1 built** (2026-12-01, `modules/shared/access.ts`); P2–P5 not started. Replaces the capability model in
+Status: **P1 and P2 built** (2026-12-01 / 2026-12-02, `modules/shared/access.ts`); P3–P5 not started. Replaces the capability model in
 [02 §Permission model](02-auth-accounts.md) once phase P1 lands; until then 02 stays authoritative.
 Builds on the permissions audit of 2026-11-05 / 2026-12-01 (PROGRESS.md), which added
 [`actionPolicy.ts`](../modules/shared/actionPolicy.ts) (who may *do* what) and
@@ -253,10 +253,29 @@ checks, so it can't drift from enforcement (AC-PERM-020).
   project-editing scope equal v1 for every profile with every single and paired grant/revoke (4,062
   combinations), apart from the edge case in §5.
 
-**P2:** `User.permissionOverrides` stored in v2 shape `{ "invoices.send": "none", ... }` (differences
-from the built-in role), translated from v1 grant/revoke with the table below. Until then the v1 shape is
-stored and the table is applied on read. `actionPolicy.ts` moves from `cap` to `permission + minimum
-scope`, with the split keys.
+**Built in P2** (2026-12-02, no schema change):
+- `User.permissionOverrides` holds either shape. v2 is `{ v: 2, scopes: { "invoices.send": "none", ... } }`
+  (only the cells that differ from the built-in role); `effectiveScopes` layers it on `SYSTEM_ROLES`. A v1
+  `{ grant, revoke }` row is still read through the table below. Every save from today's Permissions tab
+  writes v2 (`computeOverrides`); `toV2Overrides` converts any row with identical access (AC-PERM-002,
+  proved for all 4,062 combinations in `access.test.ts`). `scripts/convert-permission-overrides.ts`
+  converts the remaining v1 rows (dry run by default) so P3 can drop the v1 reader.
+- `allows(actor, key, min)` (permissions.ts), `userAllows` / `requirePermission` (lib/session.ts) and
+  `hasPermission` / `requirePermission` (lib/mcp/context.ts) check keys directly.
+- Every server action checks its own key: billing split into `invoices.view/edit/send/payments/delete`,
+  `estimates.manage`, `retainers.manage`, `recurring.manage`; people into `people.manage/edit_basic/
+  permissions/security/assign_managers`; settings into `settings.account/invoice_config/companies/
+  integrations/data`; rates into billable/cost set. `projects.edit` is `team` for Project Managers.
+  `actionPolicy.ts` declares `perm` + `min` (+ `also`); `actionPolicy.test.ts` checks each action's source
+  and that no action checks a v1 capability any more.
+- Pages, routes, nav and MCP tools for billing, people and settings check their key; no code outside the
+  engine checks `manage_invoices`, `manage_people` or `edit_account_settings` any more. The 1:1
+  capabilities (clients, tasks, projects, rates, reports) still pass through the `can()` shim on pages.
+- Not checked by key yet (listed in `actionPolicy.test.ts`, which fails if the list goes stale):
+  `time.approve` (P5), `settings.roles` (P3), `projects.view_progress` and `people.view` (equal the
+  `time.view` scope until P3), `reports.export` / `reports.profitability` (via `run_account_reports`).
+- Known limit until P3: today's Permissions tab only shows the 13 coarse capabilities and rewrites the whole
+  set on save, so a finer v2 override (none can be made in the UI yet) would be flattened by a re-save.
 
 **P3** (custom roles are templates, so access never reads this table):
 ```
@@ -289,7 +308,7 @@ so deleting R changes nobody's permissions (AC-PERM-022).
 | Phase | Scope | User-visible change |
 |---|---|---|
 | **P1 Engine** ✅ | Catalog, system roles, `scopeOf`, `can()` shim, `readAccess` on new keys. | None except the §5 edge case (AC-PERM-001 proves it). |
-| **P2 Split** | v2 override storage + migration; action policy on new keys; billing, people and settings split per §4. | None (overrides keep their meaning, AC-PERM-002). |
+| **P2 Split** ✅ | v2 override storage + migration; action policy on new keys; billing, people and settings split per §4. | None (overrides keep their meaning, AC-PERM-002). |
 | **P3 Permissions tab + custom roles** | New Permissions tab (§6.2), custom roles as in Harvest (§6.1, `CustomRole`), Effective access panel (§6.3), audit entries. | Per-person scopes; Administrators save and apply custom roles. |
 | **P4 Team scope** | `team` includes assigned people (28 §3.3 items 1–8, 10–11); `rates.billable.view = team`. | Managers see / edit / report on their assigned people. |
 | **P5 Approvals** | Timesheet approval module using `time.approve` (28 §3.3 #9). | Pending approval screen. |

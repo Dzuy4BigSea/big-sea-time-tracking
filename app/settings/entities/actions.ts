@@ -3,16 +3,13 @@
 import { revalidatePath } from 'next/cache'
 import { prisma } from '@/lib/prisma'
 import { requireUser } from '@/lib/session'
-import { can, type PermissionProfile } from '@/modules/shared/permissions'
+import { allows, can, type PermissionProfile } from '@/modules/shared/permissions'
 
 export type EntityState = { error?: string; ok?: boolean }
 
 async function requireEntitiesAdmin() {
   const actor = await requireUser()
-  const ok = can(
-    { permissionProfile: actor.permissionProfile as PermissionProfile, permissionOverrides: actor.permissionOverrides },
-    'edit_account_settings',
-  )
+  const ok = allows({ permissionProfile: actor.permissionProfile as PermissionProfile, permissionOverrides: actor.permissionOverrides }, 'settings.companies')
   return ok ? actor : null
 }
 

@@ -4,7 +4,7 @@ import { revalidatePath } from 'next/cache'
 import type { MessageKind } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
 import { requireUser } from '@/lib/session'
-import { can, type PermissionProfile } from '@/modules/shared/permissions'
+import { allows, can, type PermissionProfile } from '@/modules/shared/permissions'
 import { DEFAULT_LABELS, LABEL_FIELDS, type InvoiceLabelSet } from '@/lib/invoiceLabels'
 import { MESSAGE_KINDS } from '@/lib/messageTemplates'
 
@@ -12,10 +12,7 @@ export type ConfigState = { error?: string; ok?: boolean }
 
 async function requireInvoiceAdmin() {
   const actor = await requireUser()
-  const ok = can(
-    { permissionProfile: actor.permissionProfile as PermissionProfile, permissionOverrides: actor.permissionOverrides },
-    'edit_account_settings',
-  )
+  const ok = allows({ permissionProfile: actor.permissionProfile as PermissionProfile, permissionOverrides: actor.permissionOverrides }, 'settings.invoice_config')
   return ok ? actor : null
 }
 

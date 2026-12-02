@@ -4,7 +4,7 @@ import { revalidatePath } from 'next/cache'
 import { redirect } from 'next/navigation'
 import { prisma } from '@/lib/prisma'
 import { requireUser } from '@/lib/session'
-import { can, type PermissionProfile } from '@/modules/shared/permissions'
+import { allows, can, type PermissionProfile } from '@/modules/shared/permissions'
 import { parseYmd } from '@/lib/week'
 import { safeHttpUrl } from '@/modules/shared/safeUrl'
 import { mayActForOnProject, resolveSubjectUserId } from '@/lib/timesheetSubject'
@@ -178,7 +178,7 @@ export async function deleteExpenseAction(formData: FormData): Promise<void> {
 /** Categories are an account setting — only admins/settings-managers create them. */
 export async function createCategoryAction(_prev: NewCategoryState, formData: FormData): Promise<NewCategoryState> {
   const { accountId, permissionProfile, permissionOverrides } = await requireUser()
-  if (!can({ permissionProfile: permissionProfile as PermissionProfile, permissionOverrides }, 'edit_account_settings')) {
+  if (!allows({ permissionProfile: permissionProfile as PermissionProfile, permissionOverrides }, 'settings.account')) {
     return { error: 'You do not have permission to add expense categories.' }
   }
 

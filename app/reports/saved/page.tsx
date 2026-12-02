@@ -1,6 +1,6 @@
 import Link from 'next/link'
 import { prisma } from '@/lib/prisma'
-import { requireUser, userCan } from '@/lib/session'
+import { userAllows, requireUser, userCan } from '@/lib/session'
 import { ReportsTabs } from '@/components/ReportsTabs'
 import { DropdownMenu } from '@/components/DropdownMenu'
 import { SavedReportActions } from '@/components/SavedReportActions'
@@ -12,7 +12,7 @@ export const dynamic = 'force-dynamic'
 /** Saved reports tab (Harvest): All / My reports / Shared with me / Archived, newest first. specs/25. */
 export default async function SavedReportsPage({ searchParams }: { searchParams: { show?: string } }) {
   const me = await requireUser()
-  const isAdmin = userCan(me, 'edit_account_settings')
+  const isAdmin = userAllows(me, 'settings.account')
   const filter: SavedFilter = SAVED_FILTERS.find((x) => x.key === searchParams.show)?.key ?? 'all'
 
   // Everything this person may see: their own plus anything shared in the account.

@@ -26,9 +26,9 @@ import {
 } from '@/app/invoices/actions'
 import { deletePaymentAction } from '@/app/invoices/actions'
 import { createRecurringFromInvoiceAction } from '@/app/recurring/actions'
-import { requireCapability } from '@/lib/session'
+import { requirePermission, requireCapability } from '@/lib/session'
 import { requireModule } from '@/lib/modules'
-import { can, type PermissionProfile } from '@/modules/shared/permissions'
+import { allows, can, type PermissionProfile } from '@/modules/shared/permissions'
 import { ConfirmSubmit } from '@/components/ConfirmSubmit'
 import { getInvoiceAppearance, applyEntityBranding } from '@/lib/appearance'
 import { listAudit } from '@/lib/audit'
@@ -38,9 +38,9 @@ import { TraceEventList, TraceSummaryChips } from '@/components/TraceEventList'
 export const dynamic = 'force-dynamic'
 
 export default async function InvoiceDetailPage({ params, searchParams }: { params: { id: string }; searchParams?: { error?: string } }) {
-  const { accountId, permissionProfile, permissionOverrides } = await requireCapability('manage_invoices')
+  const { accountId, permissionProfile, permissionOverrides } = await requirePermission('invoices.view')
   await requireModule(accountId, 'invoices')
-  const canManage = can({ permissionProfile: permissionProfile as PermissionProfile, permissionOverrides }, 'manage_invoices')
+  const canManage = allows({ permissionProfile: permissionProfile as PermissionProfile, permissionOverrides }, 'invoices.edit')
   const invoice = await prisma.invoice.findFirst({
     where: { id: params.id, accountId },
     include: {

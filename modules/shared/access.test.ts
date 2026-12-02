@@ -27,18 +27,21 @@ import {
   isCapabilityScoped,
   projectManagementScoped,
   scopeOf,
+  toV2Overrides,
+  allows,
+  isV2Overrides,
   type Actor,
   type Capability,
-  type PermissionOverrides,
+  type PermissionOverridesV1,
   type PermissionProfile,
 } from './permissions'
 import { canSeeInvoiceMoney, canSeeRates, timeReadScope } from './readAccess'
 
-const actor = (permissionProfile: PermissionProfile, permissionOverrides?: PermissionOverrides): Actor => ({ permissionProfile, permissionOverrides })
+const actor = (permissionProfile: PermissionProfile, permissionOverrides?: PermissionOverridesV1): Actor => ({ permissionProfile, permissionOverrides })
 
 /** Every profile with no overrides, each single grant/revoke, and every pair of them. */
 function allActors(): Actor[] {
-  const singles: PermissionOverrides[] = ALL_CAPABILITIES.flatMap((c) => [{ grant: [c] }, { revoke: [c] }])
+  const singles: PermissionOverridesV1[] = ALL_CAPABILITIES.flatMap((c) => [{ grant: [c] }, { revoke: [c] }])
   const out: Actor[] = []
   for (const p of ALL_PROFILES) {
     out.push(actor(p))
@@ -161,5 +164,44 @@ describe('AC-PERM-003/004: invalid assignments are rejected', () => {
 
   it('an unknown key', () => {
     expect(scopesError({ 'invoices.burn': 'everyone' } as unknown as Partial<Scopes>)).toMatch(/Unknown permission/)
+  })
+})
+
+describe('AC-PERM-002 (P2): v2 override storage keeps every person’s access', () => {
+  it(`converting each of the ${ACTORS.length} v1 combinations to v2 changes no scope and no can() answer`, () => {
+    const mismatches: string[] = []
+    for (const a of ACTORS) {
+      const b: Actor = { permissionProfile: a.permissionProfile, permissionOverrides: toV2Overrides(a) }
+      const sa = effectiveScopes(a), sb = effectiveScopes(b)
+      if (JSON.stringify(sa) !== JSON.stringify(sb)) mismatches.push(`scopes ${a.permissionProfile} ${JSON.stringify(a.permissionOverrides)}`)
+      for (const c of ALL_CAPABILITIES) {
+        if (can(a, c) !== can(b, c)) mismatches.push(`can ${c} ${a.permissionProfile} ${JSON.stringify(a.permissionOverrides)}`)
+        if (can(a, c) && isCapabilityScoped(a, c) !== isCapabilityScoped(b, c)) mismatches.push(`scoped ${c} ${a.permissionProfile}`)
+      }
+    }
+    expect(mismatches.slice(0, 10)).toEqual([])
+  })
+
+  it('no overrides convert to null, and a built-in role with no changes stores nothing', () => {
+    for (const p of ALL_PROFILES) expect(toV2Overrides(actor(p))).toBeNull()
+  })
+
+  it('v2 overrides store only the cells that differ from the built-in role', () => {
+    expect(toV2Overrides(actor('member', { grant: ['manage_clients'] }))).toEqual({ v: 2, scopes: { 'clients.manage': 'everyone' } })
+  })
+
+  it('a v2 override can split what v1 couldn’t: invoices.delete off, the rest of billing on', () => {
+    const a: Actor = { permissionProfile: 'accounting', permissionOverrides: { v: 2, scopes: { 'invoices.delete': 'none' } } }
+    expect(allows(a, 'invoices.delete')).toBe(false)
+    expect(allows(a, 'invoices.send')).toBe(true)
+    expect(can(a, 'manage_invoices')).toBe(true) // the shim reads invoices.edit
+    expect(isV2Overrides(a.permissionOverrides)).toBe(true)
+    expect(hasCapabilityV1(a, 'manage_invoices')).toBe(true) // v2 rows are ignored by the v1 rule (profile default)
+  })
+
+  it('isCapabilityScoped follows the v2 scope once the capability is held', () => {
+    const pmEverywhere: Actor = { permissionProfile: 'project_manager', permissionOverrides: { v: 2, scopes: { 'time.view': 'everyone', 'time.edit': 'everyone' } } }
+    expect(isCapabilityScoped(pmEverywhere, 'view_edit_others_time')).toBe(false)
+    expect(isCapabilityScoped(actor('project_manager'), 'view_edit_others_time')).toBe(true)
   })
 })

@@ -4,7 +4,7 @@ import { revalidatePath } from 'next/cache'
 import { redirect } from 'next/navigation'
 import { prisma } from '@/lib/prisma'
 import { requireUser } from '@/lib/session'
-import { can, type PermissionProfile } from '@/modules/shared/permissions'
+import { allows, can, type PermissionProfile } from '@/modules/shared/permissions'
 import { saveInvoiceEdit } from '@/modules/invoicing/saveInvoiceEdit'
 import type { SubmittedLine } from '@/modules/invoicing/editInvoice'
 import { writeAudit } from '@/lib/audit'
@@ -20,7 +20,7 @@ const str = (fd: FormData, k: string) => String(fd.get(k) ?? '')
 export async function saveInvoiceAction(_prev: EditInvoiceState, formData: FormData): Promise<EditInvoiceState> {
   const invoiceId = str(formData, 'invoiceId')
   const { accountId, userId, permissionProfile, permissionOverrides } = await requireUser()
-  if (!can({ permissionProfile: permissionProfile as PermissionProfile, permissionOverrides }, 'manage_invoices')) {
+  if (!allows({ permissionProfile: permissionProfile as PermissionProfile, permissionOverrides }, 'invoices.edit')) {
     return { error: 'You do not have permission to manage invoices.' }
   }
 
@@ -93,7 +93,7 @@ export async function saveInvoiceAction(_prev: EditInvoiceState, formData: FormD
 /** Create a blank draft invoice for a client, then open the editor (the "New invoice" path). */
 export async function createBlankInvoiceAction(formData: FormData): Promise<void> {
   const { accountId, userId, permissionProfile, permissionOverrides } = await requireUser()
-  if (!can({ permissionProfile: permissionProfile as PermissionProfile, permissionOverrides }, 'manage_invoices')) return
+  if (!allows({ permissionProfile: permissionProfile as PermissionProfile, permissionOverrides }, 'invoices.edit')) return
   const clientId = String(formData.get('clientId') ?? '')
   const client = await prisma.client.findFirst({ where: { id: clientId, accountId }, select: { id: true, currency: true, entityId: true } })
   if (!client) return

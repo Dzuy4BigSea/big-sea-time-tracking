@@ -8,7 +8,16 @@
  * their own projects) — see `capabilityScope` and enforce ownership at the resource layer.
  */
 
-import { capabilityFromScopes, scopesFromCapabilities, type PermissionKey, type Scope, type Scopes } from './access'
+import {
+  ALL_PERMISSION_KEYS,
+  SYSTEM_ROLES,
+  atLeast,
+  capabilityFromScopes,
+  scopesFromCapabilities,
+  type PermissionKey,
+  type Scope,
+  type Scopes,
+} from './access'
 
 export type PermissionProfile =
   | 'member'
@@ -91,11 +100,23 @@ const SCOPED_FOR: Partial<Record<PermissionProfile, ReadonlySet<Capability>>> = 
   project_manager: new Set(['view_edit_others_time', 'approve_timesheets']),
 }
 
-/** Per-user overrides layered on the base profile (from User.permissionOverrides). */
-export interface PermissionOverrides {
+/** v1 per-user overrides: capabilities granted / revoked on top of the base profile. */
+export interface PermissionOverridesV1 {
   grant?: Capability[]
   revoke?: Capability[]
 }
+
+/** v2 per-user overrides (specs/29 P2): the scopes that differ from the person's built-in role. */
+export interface PermissionOverridesV2 {
+  v: 2
+  scopes: Partial<Scopes>
+}
+
+/** What User.permissionOverrides may hold. v1 rows stay valid; every new save writes v2. */
+export type PermissionOverrides = PermissionOverridesV1 | PermissionOverridesV2
+
+export const isV2Overrides = (ov: PermissionOverrides | null | undefined): ov is PermissionOverridesV2 =>
+  !!ov && (ov as PermissionOverridesV2).v === 2
 
 export interface Actor {
   permissionProfile: PermissionProfile
@@ -103,24 +124,46 @@ export interface Actor {
 }
 
 /**
- * The v1 answer: base profile with grant/revoke overrides (overrides win). Phase P1 of specs/29 keeps
- * this as the stored source of truth that v2 scopes are derived from; call `can()` everywhere else.
+ * The v1 answer: base profile with grant/revoke overrides (overrides win). Only meaningful for v1-shaped
+ * overrides, from which effectiveScopes derives v2 scopes; call `can()` / `allows()` everywhere else.
  */
 export function hasCapabilityV1(actor: Actor, capability: Capability): boolean {
-  const ov = actor.permissionOverrides
+  const ov = isV2Overrides(actor.permissionOverrides) ? null : actor.permissionOverrides
   if (ov?.revoke?.includes(capability)) return false
   if (ov?.grant?.includes(capability)) return true
   return PROFILE_CAPABILITIES[actor.permissionProfile].has(capability)
 }
 
-/** Every v2 permission scope for this actor (specs/29), derived from their profile + overrides. */
+/**
+ * Every v2 permission scope for this actor (specs/29): the built-in role with v2 overrides on top, or
+ * (for a row still holding v1 grant/revoke) derived from the effective v1 capabilities.
+ */
 export function effectiveScopes(actor: Actor): Scopes {
+  const ov = actor.permissionOverrides
+  if (isV2Overrides(ov)) return { ...SYSTEM_ROLES[actor.permissionProfile], ...ov.scopes }
   return scopesFromCapabilities((c) => hasCapabilityV1(actor, c), actor.permissionProfile)
 }
 
 /** How far one v2 permission reaches for this actor: none < own < team < everyone. */
 export function scopeOf(actor: Actor, key: PermissionKey): Scope {
   return effectiveScopes(actor)[key]
+}
+
+/** Does this actor hold `key` reaching at least `min` (default: everyone, i.e. account-wide)? */
+export function allows(actor: Actor, key: PermissionKey, min: Scope = 'everyone'): boolean {
+  return atLeast(scopeOf(actor, key), min)
+}
+
+/** v2 overrides for a full scope assignment: only the cells that differ from the built-in role, or null. */
+export function overridesFromScopes(profile: PermissionProfile, scopes: Scopes): PermissionOverridesV2 | null {
+  const base = SYSTEM_ROLES[profile]
+  const diff = Object.fromEntries(ALL_PERMISSION_KEYS.filter((k) => scopes[k] !== base[k]).map((k) => [k, scopes[k]])) as Partial<Scopes>
+  return Object.keys(diff).length ? { v: 2, scopes: diff } : null
+}
+
+/** Convert any stored overrides to the v2 shape with identical access (specs/29 AC-PERM-002). */
+export function toV2Overrides(actor: Actor): PermissionOverridesV2 | null {
+  return overridesFromScopes(actor.permissionProfile, effectiveScopes(actor))
 }
 
 /**
@@ -133,8 +176,13 @@ export function can(actor: Actor, capability: Capability): boolean {
   return capabilityFromScopes(effectiveScopes(actor), capability)
 }
 
-/** Is this capability resource-scoped (e.g. "own projects only") for the actor's profile? */
+/**
+ * Is this capability resource-scoped (e.g. "own projects only")? For a held capability this is its v2
+ * scope (`team`); otherwise the profile default, as before.
+ */
 export function isCapabilityScoped(actor: Actor, capability: Capability): boolean {
+  if (capability === 'view_edit_others_time' && can(actor, capability)) return scopeOf(actor, 'time.edit') === 'team'
+  if (capability === 'approve_timesheets' && can(actor, capability)) return scopeOf(actor, 'time.approve') === 'team'
   return SCOPED_FOR[actor.permissionProfile]?.has(capability) ?? false
 }
 
@@ -210,19 +258,11 @@ export function baseScoped(profile: PermissionProfile, capability: Capability): 
  * Given a chosen profile and the set of capabilities an admin ticked, derive the minimal
  * grant/revoke overrides vs. the profile's defaults. Pure + testable.
  */
-export function computeOverrides(profile: PermissionProfile, checked: Capability[]): PermissionOverrides {
+export function computeOverrides(profile: PermissionProfile, checked: Capability[]): PermissionOverridesV2 | null {
+  // The 13 checkboxes are coarse capabilities; store the v2 scopes they mean (specs/29 P2). The tab
+  // replaces the whole set on save, so it must only be fed capability-shaped access (true until P3).
   const on = new Set(checked)
-  const grant: Capability[] = []
-  const revoke: Capability[] = []
-  for (const cap of ALL_CAPABILITIES) {
-    const base = baseHas(profile, cap)
-    if (on.has(cap) && !base) grant.push(cap)
-    if (!on.has(cap) && base) revoke.push(cap)
-  }
-  const out: PermissionOverrides = {}
-  if (grant.length) out.grant = grant
-  if (revoke.length) out.revoke = revoke
-  return out
+  return overridesFromScopes(profile, scopesFromCapabilities((c) => on.has(c), profile))
 }
 
 // ---------------------------------------------------------------------------
@@ -252,7 +292,7 @@ export function outranks(target: Actor, actor: Actor): boolean {
  * touch anyone who already holds capabilities they lack.
  */
 export function checkAccessChange(actor: Actor, before: Actor | null, after: Actor): string | null {
-  if (!can(actor, 'manage_people')) return 'You do not have permission to change access.'
+  if (!allows(actor, 'people.permissions')) return 'You do not have permission to change access.'
   if (isAccountAdmin(actor)) return null
   if (after.permissionProfile === 'administrator') return 'Only an administrator can grant Administrator access.'
   if (before && outranks(before, actor)) {
@@ -270,7 +310,7 @@ export function checkAccessChange(actor: Actor, before: Actor | null, after: Act
  * touch anyone who outranks them (otherwise a password reset is an account takeover).
  */
 export function checkSecurityChange(actor: Actor, target: Actor, isSelf: boolean): string | null {
-  if (!can(actor, 'manage_people')) return 'You do not have permission to change security settings.'
+  if (!allows(actor, 'people.security')) return 'You do not have permission to change security settings.'
   if (isSelf || isAccountAdmin(actor)) return null
   if (outranks(target, actor)) {
     return 'Only an administrator can change sign-in details for someone with permissions you don’t have.'

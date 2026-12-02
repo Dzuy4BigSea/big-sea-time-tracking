@@ -2,7 +2,7 @@ import Link from 'next/link'
 import { redirect } from 'next/navigation'
 import { prisma } from '@/lib/prisma'
 import { requireUser } from '@/lib/session'
-import { can, type PermissionProfile } from '@/modules/shared/permissions'
+import { allows, can, type PermissionProfile } from '@/modules/shared/permissions'
 import { isEncryptionConfigured } from '@/lib/crypto'
 import { getConnectionWithSecrets } from '@/lib/integrations'
 import { HarvestCredsForm } from '@/components/HarvestCredsForm'
@@ -19,7 +19,7 @@ export const maxDuration = 300 // allow long pulls; partial-failure handling cov
 
 export default async function MigratePage() {
   const { accountId, permissionProfile, permissionOverrides } = await requireUser()
-  if (!can({ permissionProfile: permissionProfile as PermissionProfile, permissionOverrides }, 'edit_account_settings')) redirect('/')
+  if (!allows({ permissionProfile: permissionProfile as PermissionProfile, permissionOverrides }, 'settings.data')) redirect('/')
 
   const [conn, snapshots, importable] = await Promise.all([
     getConnectionWithSecrets(accountId, 'harvest'),

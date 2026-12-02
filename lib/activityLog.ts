@@ -1,12 +1,12 @@
 import 'server-only'
 import { prisma } from '@/lib/prisma'
-import { requireUser, userCan, type CurrentUser } from '@/lib/session'
+import { userAllows, requireUser, userCan, type CurrentUser } from '@/lib/session'
 import { buildEventWhere, EVENT_ORDER, type Cursor, type EventFilters } from '@/modules/observability/eventQuery'
 
 /** Settings → Activity log is for account admins and invoice managers. Null when refused. */
 export async function requireActivityLogViewer(): Promise<CurrentUser | null> {
   const me = await requireUser()
-  return userCan(me, 'edit_account_settings') || userCan(me, 'manage_invoices') ? me : null
+  return userAllows(me, 'settings.activity_log') ? me : null
 }
 
 /** Invoice-number search → invoice ids (null = no search). Capped; numbers are short strings. */

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
-import { getCurrentUser, userCan } from '@/lib/session'
+import { userAllows, getCurrentUser, userCan } from '@/lib/session'
 
 export const dynamic = 'force-dynamic'
 
@@ -27,9 +27,9 @@ export async function GET(req: NextRequest) {
   const { accountId } = me
   // Invoices (and their amounts) only for people who can see invoices; people's emails only for
   // people managers. Everyone can still find projects, clients, tasks and teammates by name.
-  const canInvoices = userCan(me, 'manage_invoices')
+  const canInvoices = userAllows(me, 'invoices.view')
   const canAmounts = canInvoices && userCan(me, 'view_billable_rates')
-  const canPeopleDetail = userCan(me, 'manage_people')
+  const canPeopleDetail = userAllows(me, 'people.manage')
   const q = (req.nextUrl.searchParams.get('q') ?? '').trim()
   if (q.length < 1) return NextResponse.json({ hits: [] })
 
