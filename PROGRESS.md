@@ -19,7 +19,12 @@ _Last updated: 2026-10-15._
   manage) and no invoice money; reports and project pages show their own time only; amounts are hidden without
   billable-rate access.
 - **Still open:** `approve_timesheets` isn't enforced (no approvals feature); `/clients/[id]` still loads raw time
-  entries per project (perf rule); the Permissions tab redesign (view/edit × scope, custom roles) is unstarted.
+  entries per project (perf rule).
+- **Permissions v2 ([spec 29](specs/29-permissions-v2.md)):** P1 built 2026-12-01: `modules/shared/access.ts`
+  (35 `area.action` permissions × none/own/team/everyone, the 6 system roles), `can()` and `readAccess`
+  now answer through it. `access.test.ts` proves identical access for every profile and 4,062 override
+  combinations (one documented edge case, spec 29 §5). P2 (Role table, split permissions, Settings → Roles)
+  is next, after Q1/Q5 in spec 29 §11.
 
 ### 🧩 Project tasks managed only on Edit project (2026-10-15, branch `claude/laughing-ramanujan-exgc34`, not deployed)
 - The project detail page no longer has "Manage tasks on this project"; adding/removing tasks, billable flags and task

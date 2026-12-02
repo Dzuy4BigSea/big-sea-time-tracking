@@ -1,6 +1,6 @@
 # 29 — Permissions v2: roles, areas and scopes
 
-Status: **draft, not built** (2026-12-01). Replaces the capability model in
+Status: **P1 built** (2026-12-01, `modules/shared/access.ts`); P2–P5 not started. Replaces the capability model in
 [02 §Permission model](02-auth-accounts.md) once phase P1 lands; until then 02 stays authoritative.
 Builds on the permissions audit of 2026-11-05 / 2026-12-01 (PROGRESS.md), which added
 [`actionPolicy.ts`](../modules/shared/actionPolicy.ts) (who may *do* what) and
@@ -105,7 +105,7 @@ The time, detailed and expense reports have no key of their own: their rows foll
 ### 4.6 People
 | Key | Scopes | Unlocks |
 |---|---|---|
-| `people.view` | none · team · everyone | Team overview with others' hours and utilization (AC-TEAM-011). |
+| `people.view` | none · own · team · everyone | Team overview with others' hours and utilization (AC-TEAM-011). |
 | `people.edit_basic` | none · team · everyone | Name, timezone, employee ID, roles tags, capacity. `team` = assigned people (28 §3.3 #10). |
 | `people.manage` | none · everyone | Add, archive / restore, assign projects, "manages this project". |
 | `people.permissions` | none · everyone | Change someone's role and overrides (§7 escalation rules apply). |
@@ -158,8 +158,11 @@ Today's behavior, re-expressed. P1 must reproduce this table exactly (AC-PERM-00
 ¹ `O` for `people.view` means the roster with only their own hours (today's behavior after 2026-12-01).
 Changing it to `–` (Harvest: Team overview hidden from Members) is open question Q2.
 
-Differences from today that P1 introduces deliberately: **none**. `team` for a Project Manager means
-managed projects only until P4 adds assigned people.
+Differences from today that P1 introduces: **one edge case**. A linear scope can't say "edit others'
+time but not my own", so a person who holds `view_edit_others_time` with `track_own_time` revoked
+can track their own time again. That only widens their own time, never anyone else's
+(`access.test.ts` pins it). Every other profile/override combination answers exactly as before.
+`team` for a Project Manager means managed projects only until P4 adds assigned people.
 
 ## 6. Screens
 
@@ -206,24 +209,28 @@ checks, so it can't drift from enforcement (AC-PERM-020).
 
 ## 8. Engine and data
 
-```
-Role(id, accountId, name, description, systemKey PermissionProfile?, grants Json, createdAt, updatedAt)
-  unique (accountId, name); system roles have systemKey set and are read-only
-User.roleId → Role            (new; User.permissionProfile kept until P2 is done)
-User.permissionOverrides       v2 shape: { "invoices.send": "none", ... }  (v1 grant/revoke migrated)
-```
+**Built in P1** (no schema change):
+- `modules/shared/access.ts`: `PERMISSIONS` catalog (§4, allowed scopes, module flags), `SYSTEM_ROLES`
+  (§5, written out by hand), `scopesFromCapabilities` (the table below), `capabilityFromScopes` (the
+  reverse, for the shim), `atLeast`, `scopesError` (AC-PERM-003/004). Pure and unit-tested.
+- `modules/shared/permissions.ts`: `effectiveScopes(actor)` and `scopeOf(actor, key)`. `can(actor, capability)`
+  is now answered through the scopes (the compatibility shim); the v1 rule is kept as `hasCapabilityV1`,
+  which is what the scopes are derived from while profile + v1 overrides remain the stored truth.
+- `readAccess.ts` reads `time.view`, `rates.billable.view` and `invoices.view` directly.
+- `access.test.ts`: each system role equals what its profile derives to, and `can()`, read access and
+  project-editing scope equal v1 for every profile with every single and paired grant/revoke (4,062
+  combinations), apart from the edge case in §5.
 
-- `modules/shared/permissions.ts`: `PERMISSIONS` catalog (§4, with allowed scopes and dependencies),
-  `SYSTEM_ROLES` (§5), `scopeOf(actor, key)`, `allows(actor, key, need: Scope)`, `inScope(scope, facts)`
-  for resource checks. Pure and unit-tested.
-- **Compatibility shim (P1):** `can(actor, capability)` keeps working by mapping each of the 13 old
-  capabilities to new keys (table below), so every existing call site and test is unchanged on day one.
-- `readAccess.ts` derives from `time.view`, `projects.view_progress`, `rates.billable.view` and
-  `invoices.view` instead of the old capabilities.
-- `actionPolicy.ts` moves from `cap` to `permission + minimum scope`, one entry per action, and gains
-  the split keys in P2.
-- Seeding: a migration creates the 6 system roles per account and sets `User.roleId` from
-  `permissionProfile`. v1 overrides are translated with the table below.
+**Moved to P2** (where custom roles first use it), so no table holds unused data in the meantime:
+```
+Role(id, accountId, name, description, systemKey PermissionProfile?, grants Json?, createdAt, updatedAt)
+  unique (accountId, name); system roles have systemKey set, grants null (they come from SYSTEM_ROLES)
+User.roleId → Role            (User.permissionProfile kept until every reader uses roleId)
+```
+**Moved to P3** (when the Permissions tab writes v2): `User.permissionOverrides` in v2 shape
+`{ "invoices.send": "none", ... }`, translated from v1 grant/revoke with the table below. Until then the
+v1 shape is stored and the table below is applied on read.
+- `actionPolicy.ts` moves from `cap` to `permission + minimum scope` in P2, with the split keys.
 
 | Old capability | New keys (scope) |
 |---|---|
@@ -245,9 +252,9 @@ User.permissionOverrides       v2 shape: { "invoices.send": "none", ... }  (v1 g
 
 | Phase | Scope | User-visible change |
 |---|---|---|
-| **P1 Engine** | Catalog, system roles, `Role` table + seed, v2 overrides migration, `scopeOf`, `can()` shim, `readAccess` derived from new keys. | None (AC-PERM-001 proves it). |
-| **P2 Split + Roles** | Action policy on new keys; billing, people and settings split per §4; Settings → Roles; custom roles. | Admins can build custom roles. |
-| **P3 Person grid** | New Permissions tab (§6.2), Effective access panel (§6.3), audit entries. | Per-person scope dropdowns. |
+| **P1 Engine** ✅ | Catalog, system roles, `scopeOf`, `can()` shim, `readAccess` on new keys. | None except the §5 edge case (AC-PERM-001 proves it). |
+| **P2 Split + Roles** | `Role` table + seed; action policy on new keys; billing, people and settings split per §4; Settings → Roles; custom roles. | Admins can build custom roles. |
+| **P3 Person grid** | v2 overrides storage + migration; new Permissions tab (§6.2), Effective access panel (§6.3), audit entries. | Per-person scope dropdowns. |
 | **P4 Team scope** | `team` includes assigned people (28 §3.3 items 1–8, 10–11); `rates.billable.view = team`. | Managers see / edit / report on their assigned people. |
 | **P5 Approvals** | Timesheet approval module using `time.approve` (28 §3.3 #9). | Pending approval screen. |
 
@@ -257,7 +264,7 @@ Each phase ships behind passing tests and is deployable on its own.
 
 Engine
 - **AC-PERM-001** Given each of the 6 system roles with no overrides, when every old capability is checked through the P1 shim, then the answers equal today's `PROFILE_CAPABILITIES` exactly (6 × 13 table test), and `timeReadScope` / `canSeeRates` / `canSeeInvoiceMoney` are unchanged.
-- **AC-PERM-002** Given a v1 override `{ grant: [manage_invoices] }` on a Member, when migrated, then the person's effective scopes equal the mapping table's, and `can()` returns the same answer for all 13 capabilities before and after.
+- **AC-PERM-002** (P3) Given a v1 override `{ grant: [manage_invoices] }` on a Member, when migrated, then the person's effective scopes equal the mapping table's, and `can()` returns the same answer for all 13 capabilities before and after.
 - **AC-PERM-003** Given a permission whose allowed scopes exclude `team`, when a role or override stores `team`, then it is rejected at write time (never silently widened or narrowed).
 - **AC-PERM-004** Given `time.edit = everyone` and `time.view = team` on a custom role, when saved, then it is rejected: an edit scope can't exceed its view scope.
 - **AC-PERM-005** Given any permission in the catalog, then at least one server action or read surface checks it, or it is listed as module-gated and not yet built (the `NOT_YET_ENFORCED` test, extended to keys).

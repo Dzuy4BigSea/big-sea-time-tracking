@@ -12,21 +12,21 @@
  *    `manage_invoices`.
  */
 import { Prisma } from '@prisma/client'
-import { can, isCapabilityScoped, type Actor } from './permissions'
+import { scopeOf, type Actor } from './permissions'
 
 export type ReadScope = 'all' | 'managed' | 'self'
 
+/** Whose time and expenses: the v2 `time.view` scope (specs/29) in the names the queries use. */
 export function timeReadScope(actor: Actor): ReadScope {
-  if (can(actor, 'view_edit_others_time')) return isCapabilityScoped(actor, 'view_edit_others_time') ? 'managed' : 'all'
-  if (can(actor, 'run_account_reports')) return 'all'
-  return 'self'
+  const s = scopeOf(actor, 'time.view')
+  return s === 'everyone' ? 'all' : s === 'team' ? 'managed' : 'self'
 }
 
-/** Billable rates and amounts on time, projects, tasks and reports. */
-export const canSeeRates = (actor: Actor) => can(actor, 'view_billable_rates')
+/** Billable rates and amounts on time, projects, tasks and reports (`rates.billable.view` = everyone). */
+export const canSeeRates = (actor: Actor) => scopeOf(actor, 'rates.billable.view') === 'everyone'
 
-/** Invoice, payment, A/R, uninvoiced and retainer totals. */
-export const canSeeInvoiceMoney = (actor: Actor) => can(actor, 'manage_invoices')
+/** Invoice, payment, A/R, uninvoiced and retainer totals (`invoices.view`). */
+export const canSeeInvoiceMoney = (actor: Actor) => scopeOf(actor, 'invoices.view') === 'everyone'
 
 /** A resolved time-read filter: the scope plus the facts it needs (who, and which managed projects). */
 export interface TimeReadFilter {

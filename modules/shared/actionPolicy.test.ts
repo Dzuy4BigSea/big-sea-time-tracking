@@ -182,7 +182,7 @@ const NOT_YET_ENFORCED: Capability[] = ['approve_timesheets']
 describe('every capability is enforced somewhere', () => {
   const sources = ['app', 'lib', 'modules', 'components']
     .flatMap((d) => walk(join(ROOT, d)))
-    .filter((p) => /\.tsx?$/.test(p) && !/\.test\.tsx?$/.test(p) && !/[\\/]modules[\\/]shared[\\/](permissions|actionPolicy)\.ts$/.test(p))
+    .filter((p) => /\.tsx?$/.test(p) && !/\.test\.tsx?$/.test(p) && !/[\\/]modules[\\/]shared[\\/](permissions|actionPolicy|access)\.ts$/.test(p))
     .map((p) => readFileSync(p, 'utf8'))
     .join('\n')
 

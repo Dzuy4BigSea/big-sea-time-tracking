@@ -84,7 +84,8 @@ Without these the code works, but parts of the trail stay empty. Steps in OPS.md
 - [ ] **Password login**: keep as a fallback or turn off once Google sign-in works.
 - [ ] **Permissions v2** ([spec 29](specs/29-permissions-v2.md)): answer Q1–Q6 in §11 (editable system
   roles, Team overview for Members, Accounting and others' expenses, manager billable rates, custom role
-  cap, timesheet approvals timing), then build phase P1 (no user-visible change).
+  cap, timesheet approvals timing). Phase P1 (engine, no user-visible change) is built; P2 (Role table,
+  split permissions, Settings → Roles) is next and needs Q1 and Q5.
 
 ## 4. Cutover (once there's a date)
 - [ ] Final Harvest → Track2 sync (MIGRATION-RUNBOOK.md). Needs the production `DATABASE_URL` on a

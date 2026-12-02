@@ -8,6 +8,8 @@
  * their own projects) — see `capabilityScope` and enforce ownership at the resource layer.
  */
 
+import { capabilityFromScopes, scopesFromCapabilities, type PermissionKey, type Scope, type Scopes } from './access'
+
 export type PermissionProfile =
   | 'member'
   | 'project_manager'
@@ -101,15 +103,34 @@ export interface Actor {
 }
 
 /**
- * Does this actor hold `capability` account-wide? Overrides win over the base profile.
- * For scoped capabilities this returns whether the actor has it *at all*; the caller must
- * still verify resource ownership (see isCapabilityScoped).
+ * The v1 answer: base profile with grant/revoke overrides (overrides win). Phase P1 of specs/29 keeps
+ * this as the stored source of truth that v2 scopes are derived from; call `can()` everywhere else.
  */
-export function can(actor: Actor, capability: Capability): boolean {
+export function hasCapabilityV1(actor: Actor, capability: Capability): boolean {
   const ov = actor.permissionOverrides
   if (ov?.revoke?.includes(capability)) return false
   if (ov?.grant?.includes(capability)) return true
   return PROFILE_CAPABILITIES[actor.permissionProfile].has(capability)
+}
+
+/** Every v2 permission scope for this actor (specs/29), derived from their profile + overrides. */
+export function effectiveScopes(actor: Actor): Scopes {
+  return scopesFromCapabilities((c) => hasCapabilityV1(actor, c), actor.permissionProfile)
+}
+
+/** How far one v2 permission reaches for this actor: none < own < team < everyone. */
+export function scopeOf(actor: Actor, key: PermissionKey): Scope {
+  return effectiveScopes(actor)[key]
+}
+
+/**
+ * Does this actor hold `capability` account-wide? Answered through the v2 scope engine (specs/29 P1
+ * compatibility shim); identical to the v1 rules, see access.test.ts. For scoped capabilities this
+ * returns whether the actor has it *at all*; the caller must still verify resource ownership
+ * (see isCapabilityScoped).
+ */
+export function can(actor: Actor, capability: Capability): boolean {
+  return capabilityFromScopes(effectiveScopes(actor), capability)
 }
 
 /** Is this capability resource-scoped (e.g. "own projects only") for the actor's profile? */
