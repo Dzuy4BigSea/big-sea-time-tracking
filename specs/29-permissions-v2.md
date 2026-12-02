@@ -7,6 +7,10 @@ Builds on the permissions audit of 2026-11-05 / 2026-12-01 (PROGRESS.md), which 
 [`readAccess.ts`](../modules/shared/readAccess.ts) (who may *see* what). It folds in the "assigned people"
 manager scope from [28 §3.3](28-team-parity.md) and the custom profiles Harvest offers (28 §2, PERM).
 
+**Decided 2026-12-01 (Q1, Q5): custom roles work exactly as Harvest's do**, per Harvest's
+[Permissions article](https://support.getharvest.com/hc/en-us/articles/44171549176077-Permissions) (§"Creating a custom role", updated 2026-10-20). Built-in roles are
+fixed; custom roles are templates saved from a person's permissions; Administrators only; no limit.
+
 ## 1. Why
 
 Today a person has one of 6 base profiles plus grant/revoke overrides over **13 on/off capabilities**.
@@ -26,8 +30,10 @@ That can't express what admins ask for:
 
 Goals
 1. Every permission is an **area + action** with a **scope**, so viewing and editing are separate.
-2. **Roles** are named, account-level templates: the 6 system roles plus custom roles built from them.
-3. A person has one role plus **per-cell overrides**, shown as differences from the role.
+2. The 6 **built-in roles** are fixed starting points. **Custom roles** are named, account-level
+   **templates** saved from a person's permissions, exactly as in Harvest (§6.1).
+3. A person has a built-in role plus per-permission changes. When a custom role was applied, the
+   differences from it show as a badge ("+2 permissions").
 4. One engine answers every check: server actions, pages, exports, nav and the MCP API. The tests prove
    that each permission is enforced and each role gets exactly the expected access.
 5. **Phase P1 changes nothing for users.** The new engine reproduces today's 6 profiles exactly before
@@ -47,9 +53,14 @@ Non-goals (this spec)
 | **Scope** | How far a permission reaches: `none` < `own` < `team` < `everyone`. Boolean permissions use only `none` / `everyone`. |
 | `own` | Rows the person created or that belong to them (their time, their expenses, their saved reports). |
 | `team` | Their **managed projects** (active PM assignment) **plus their assigned people** (`ManagerAssignment`, spec 28 §3). One definition everywhere. |
-| **Role** | A named map `permission → scope`. Six system roles (read-only) plus custom roles. |
-| **Override** | A per-person `permission → scope` that differs from their role. |
-| **Effective scope** | Override if present, else role. Computed by `scopeOf(actor, key)`. |
+| **Built-in role** | One of the 6 system roles (§5). Never edited or deleted. Every person and every custom role starts from one. |
+| **Custom role** | A named template: a built-in base plus a full set of scopes. Applying it **copies** its permissions onto the person; it is not a live link, so deleting it changes nobody's access. |
+| **Override** | A per-person `permission → scope` that differs from their built-in role. |
+| **Effective scope** | Override if present, else the built-in role. Computed by `scopeOf(actor, key)`. |
+
+Not to be confused with Harvest's descriptive **Roles** (labels like "Designer", `User.roleTags`,
+[Assigning, editing, and deleting roles](https://support.getharvest.com/hc/en-us/articles/360048687411-Assigning-editing-and-deleting-roles)),
+which grant nothing.
 
 Scope is a strict order, so "at least team" is a comparison and escalation checks (§7) are simple.
 
@@ -121,7 +132,7 @@ The time, detailed and expense reports have no key of their own: their rows foll
 | `settings.integrations` | none · everyone | Integrations, Asana import, Google Drive, health checks. |
 | `settings.data` | none · everyone | Data export, Harvest migration, backups. |
 | `settings.activity_log` | none · everyone | Activity log and its export. |
-| `settings.roles` | none · everyone | Create / edit / delete custom roles (§6.1). |
+| `settings.roles` | none · everyone | Save, apply and delete custom roles (§6.1). Administrator role only. |
 
 Self-service actions (own API tokens, OAuth grants, pins, own saved reports) need no permission.
 
@@ -166,22 +177,42 @@ can track their own time again. That only widens their own time, never anyone el
 
 ## 6. Screens
 
-### 6.1 Settings → Roles (new)
-- Lists the 6 system roles and any custom roles, with a member count each.
-- System roles open read-only with **Duplicate**. A custom role is created by duplicating any role, then
-  editing its grid (§6.2 layout, without per-person markers).
-- Deleting a custom role is refused while anyone holds it; the dialog lists them with a link to reassign.
-- Editing a custom role shows "This changes access for N people" before saving.
+### 6.1 Custom roles (exactly as Harvest)
+Source: Harvest [Permissions](https://support.getharvest.com/hc/en-us/articles/44171549176077-Permissions), §"Creating a custom role" (2026-10-20). There is no separate
+roles page: everything happens on a person's Permissions tab.
+- **Who:** only Administrators create, apply and delete custom roles.
+- **Create:** pick a built-in role as the starting point, adjust permissions. Whenever the set differs from
+  the built-in role's defaults, a **Save as custom role** button appears. Give it a descriptive name
+  ("Marketing Lead", "Finance Reviewer") and click **Save custom role**.
+- **Apply:** saved custom roles appear in a **Custom Roles** section below the built-in roles on every
+  person's Permissions tab. Selecting one loads its permissions into the panel; they can be adjusted before
+  **Update permissions** (or **Save permissions and continue** for a new person).
+- **After applying:** permissions can still be changed for that person. A badge shows the difference from
+  the custom role ("+2 permissions"), and the adjusted set can be saved as a new custom role or applied to
+  that person only.
+- **Delete:** the trash icon next to the role in the Custom Roles section. Deleting doesn't change any
+  person's current permissions; it only removes the template so it can't be applied again.
+- **Edit:** Harvest documents no way to change a saved custom role. To change one, adjust a person, save as
+  a new custom role, and delete the old one. Track2 does the same. UNVERIFIED in the live account:
+  whether a custom role can be renamed.
+- **Limits:** none on the number of custom roles. Harvest's "up to 45 different permissions" is the size
+  of its permission catalog, not a cap ([Creating & Assigning Permissions Profiles](https://support.getharvest.com/hc/en-us/articles/45402906166413-Creating-Assigning-Permissions-Profiles));
+  Track2's catalog has 35 (§4). Names are unique within the account.
+- UNVERIFIED: that older article also describes a Team → **Roles & Profiles** page (New profile, and an
+  Assign Users tab for bulk assignment). Not built until we confirm it still exists in the live account.
 
 ### 6.2 Team → person → Permissions (replaces today's profile radios + 13 checkboxes)
-- **Role** dropdown (system + custom roles), with the role's one-line description under it.
+- **Built-in roles** (the 6, each with its one-line description), then the **Custom Roles** section
+  (§6.1; apply and delete for Administrators only).
 - **Grid**: one row per permission, grouped by §4 area, each with a scope dropdown limited to the
   allowed scopes. Rows that only make sense with a module (time.approve, estimates, retainers,
   recurring) are hidden when the module is off.
-- A cell that differs from the role shows a marker and a "Reset to role" link; the header shows
-  "N overrides" and **Reset all to role**.
-- Dependent cells are constrained in the dropdown, not rejected on save: `time.edit` ≤ `time.view`,
-  `rates.cost.set` needs `rates.cost.view`, `reports.profitability` needs billable rates for everyone.
+- A cell that differs from the built-in role shows a marker. When a custom role was applied, the panel
+  shows the difference from it as a badge ("+2 permissions"). Selecting a role again reloads its defaults.
+- Prerequisites follow Harvest: adding a permission turns on what it depends on, and removing one turns
+  off what depends on it (`time.edit` ≤ `time.view`, `rates.cost.set` needs `rates.cost.view`,
+  `reports.profitability` needs billable rates for everyone). The server still rejects an invalid set
+  (`scopesError`).
 - Cells above the editor's own access are read-only with the reason ("You can't grant this because you
   don't have it") (§7).
 - Saving shows a diff summary ("Invoices: send → none; Time: view team → everyone") before it applies.
@@ -198,14 +229,15 @@ checks, so it can't drift from enforcement (AC-PERM-020).
   isn't an Administrator can only set cells at or below their own effective scope, can't assign a role
   that exceeds them anywhere, and can't edit someone who exceeds them anywhere (today's `outranks`,
   generalised to scopes).
-- **Administrator role** and `settings.roles` are assignable by Administrators only.
+- **Custom roles** are created, applied and deleted by Administrators only (`settings.roles`, which only
+  the Administrator built-in role holds). The Administrator built-in role is assignable by Administrators only.
 - **Account Owner** always holds the Administrator role with no overrides. Changing it is refused.
 - **Last administrator.** The account can never have zero active Administrators.
 - **Freshness.** Access is re-read from the DB on every request (as today), so a change applies on the
   next click, never at JWT expiry.
-- **Audit.** Every role edit, role assignment and override change writes an activity-log entry with the
-  before/after diff, the actor and the subject.
-- **Tenancy.** Roles are per account. A role id from another account is not found (INV-5).
+- **Audit.** Saving or deleting a custom role, applying one, and every permission change write an
+  activity-log entry with the before/after diff, the actor and the subject.
+- **Tenancy.** Custom roles are per account. A custom role id from another account is not found (INV-5).
 
 ## 8. Engine and data
 
@@ -221,16 +253,20 @@ checks, so it can't drift from enforcement (AC-PERM-020).
   project-editing scope equal v1 for every profile with every single and paired grant/revoke (4,062
   combinations), apart from the edge case in §5.
 
-**Moved to P2** (where custom roles first use it), so no table holds unused data in the meantime:
+**P2:** `User.permissionOverrides` stored in v2 shape `{ "invoices.send": "none", ... }` (differences
+from the built-in role), translated from v1 grant/revoke with the table below. Until then the v1 shape is
+stored and the table is applied on read. `actionPolicy.ts` moves from `cap` to `permission + minimum
+scope`, with the split keys.
+
+**P3** (custom roles are templates, so access never reads this table):
 ```
-Role(id, accountId, name, description, systemKey PermissionProfile?, grants Json?, createdAt, updatedAt)
-  unique (accountId, name); system roles have systemKey set, grants null (they come from SYSTEM_ROLES)
-User.roleId → Role            (User.permissionProfile kept until every reader uses roleId)
+CustomRole(id, accountId, name, baseProfile PermissionProfile, scopes Json, createdById, createdAt)
+  unique (accountId, name)                  -- built-in roles are not rows; they are SYSTEM_ROLES
+User.appliedCustomRoleId → CustomRole?      -- onDelete SetNull; only drives the "+N permissions" badge
 ```
-**Moved to P3** (when the Permissions tab writes v2): `User.permissionOverrides` in v2 shape
-`{ "invoices.send": "none", ... }`, translated from v1 grant/revoke with the table below. Until then the
-v1 shape is stored and the table below is applied on read.
-- `actionPolicy.ts` moves from `cap` to `permission + minimum scope` in P2, with the split keys.
+Applying custom role R to a person writes `permissionProfile = R.baseProfile`, overrides = R's
+differences from that base, and `appliedCustomRoleId = R.id`. Access is always built-in role + overrides,
+so deleting R changes nobody's permissions (AC-PERM-022).
 
 | Old capability | New keys (scope) |
 |---|---|
@@ -253,8 +289,8 @@ v1 shape is stored and the table below is applied on read.
 | Phase | Scope | User-visible change |
 |---|---|---|
 | **P1 Engine** ✅ | Catalog, system roles, `scopeOf`, `can()` shim, `readAccess` on new keys. | None except the §5 edge case (AC-PERM-001 proves it). |
-| **P2 Split + Roles** | `Role` table + seed; action policy on new keys; billing, people and settings split per §4; Settings → Roles; custom roles. | Admins can build custom roles. |
-| **P3 Person grid** | v2 overrides storage + migration; new Permissions tab (§6.2), Effective access panel (§6.3), audit entries. | Per-person scope dropdowns. |
+| **P2 Split** | v2 override storage + migration; action policy on new keys; billing, people and settings split per §4. | None (overrides keep their meaning, AC-PERM-002). |
+| **P3 Permissions tab + custom roles** | New Permissions tab (§6.2), custom roles as in Harvest (§6.1, `CustomRole`), Effective access panel (§6.3), audit entries. | Per-person scopes; Administrators save and apply custom roles. |
 | **P4 Team scope** | `team` includes assigned people (28 §3.3 items 1–8, 10–11); `rates.billable.view = team`. | Managers see / edit / report on their assigned people. |
 | **P5 Approvals** | Timesheet approval module using `time.approve` (28 §3.3 #9). | Pending approval screen. |
 
@@ -264,7 +300,7 @@ Each phase ships behind passing tests and is deployable on its own.
 
 Engine
 - **AC-PERM-001** Given each of the 6 system roles with no overrides, when every old capability is checked through the P1 shim, then the answers equal today's `PROFILE_CAPABILITIES` exactly (6 × 13 table test), and `timeReadScope` / `canSeeRates` / `canSeeInvoiceMoney` are unchanged.
-- **AC-PERM-002** (P3) Given a v1 override `{ grant: [manage_invoices] }` on a Member, when migrated, then the person's effective scopes equal the mapping table's, and `can()` returns the same answer for all 13 capabilities before and after.
+- **AC-PERM-002** (P2) Given a v1 override `{ grant: [manage_invoices] }` on a Member, when migrated, then the person's effective scopes equal the mapping table's, and `can()` returns the same answer for all 13 capabilities before and after.
 - **AC-PERM-003** Given a permission whose allowed scopes exclude `team`, when a role or override stores `team`, then it is rejected at write time (never silently widened or narrowed).
 - **AC-PERM-004** Given `time.edit = everyone` and `time.view = team` on a custom role, when saved, then it is rejected: an edit scope can't exceed its view scope.
 - **AC-PERM-005** Given any permission in the catalog, then at least one server action or read surface checks it, or it is listed as module-gated and not yet built (the `NOT_YET_ENFORCED` test, extended to keys).
@@ -277,10 +313,13 @@ Scopes
 
 Roles and editing
 - **AC-PERM-020** Given a person's Permissions tab, then the Effective access panel lists exactly the features `actionPolicy.ts` and the read rules allow for them (a test renders it for each system role and compares to the policy).
-- **AC-PERM-021** Given a custom role held by 3 people, when an Administrator edits it, then the save dialog says it affects 3 people, and after saving all 3 have the new access on their next request.
-- **AC-PERM-022** Given a custom role held by anyone, when someone tries to delete it, then it is refused and the dialog lists the holders.
-- **AC-PERM-023** Given a system role, then it can't be edited or deleted, only duplicated.
-- **AC-PERM-024** Given a person with 2 overrides, then the grid marks those 2 cells, the header says "2 overrides", and "Reset all to role" removes both.
+- **AC-PERM-021** Given an Administrator on a person's Permissions tab whose permissions differ from the built-in role's defaults, then **Save as custom role** appears; saving it with a name adds it to the Custom Roles section on every person's Permissions tab.
+- **AC-PERM-022** Given a custom role applied to 3 people, when an Administrator deletes it, then all 3 keep exactly their current permissions, and the role can no longer be applied.
+- **AC-PERM-023** Given a built-in role, then it can't be edited or deleted. Given a saved custom role, then its permissions can't be edited in place (save a new one instead).
+- **AC-PERM-024** Given a person with custom role R applied plus 2 extra permissions, then the panel shows "+2 permissions", and saving offers **Save as custom role** or applying to that person only.
+- **AC-PERM-025** Given any number of existing custom roles, when an Administrator saves another with a new name, then it succeeds (no cap); a name already used in the account is refused.
+- **AC-PERM-026** Given a non-Administrator (even with `people.permissions`), then Save as custom role, applying a custom role and deleting one aren't offered, and crafted requests are refused.
+- **AC-PERM-027** Given custom role R applied to a person and then deleted, then their permissions are unchanged and the badge compares against their built-in role.
 
 Escalation and safety
 - **AC-PERM-030** Given a People Admin (no `invoices.send`), when they try to give someone `invoices.send`, then the server refuses with "You can't grant this because you don't have it", even if the request is crafted by hand.
@@ -292,9 +331,9 @@ Escalation and safety
 
 ## 11. Open questions (Dzuy / Chasity)
 
-- **Q1** Should system roles be editable for the account (Harvest: base profiles are fixed; custom ones are built from them)? This spec says read-only plus Duplicate.
+- ~~**Q1**~~ Answered 2026-12-01: exactly as Harvest. Built-in roles are fixed; custom roles are templates saved from a person's permissions (§6.1).
 - **Q2** Should Members see the Team overview at all (Harvest: no, AC-TEAM-011), or keep today's roster with only their own hours? And should Accounting keep seeing everyone's weekly hours there (today: yes, via account-wide reports)?
 - **Q3** Does Accounting need to edit others' expenses (Harvest's Accounting "manages expenses")? Today they can't; §5 keeps that.
 - **Q4** Should managers get billable rates for their team by default (`rates.billable.view = team` on Project Manager), or only by override (Harvest's "special permission")? §5 keeps today's `none`.
-- **Q5** Is there a cap on custom roles (Harvest documents up to 45 permissions per profile, no role count)?
+- ~~**Q5**~~ Answered 2026-12-01: exactly as Harvest. No limit on custom roles; names unique per account (§6.1).
 - **Q6** When should the Timesheet approval module (P5) be built, given it's off at Big Sea?
