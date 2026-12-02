@@ -28,6 +28,9 @@ Harvest separates **identity** (a central "Harvest ID" shared across Harvest/For
 
 ## Permission model — 6 customizable profiles (revised from live observation)
 
+> **Successor drafted:** [29 — Permissions v2](29-permissions-v2.md) (roles, areas × scopes, custom roles).
+> This section stays authoritative until 29's phase P1 ships.
+
 Harvest does **not** use a 3-role model. Each person has a base **permission profile** (customizable via granular overrides), plus a single **Account Owner** designation (billing owner). A person's descriptive "Roles" tags (Designer, Biz Dev) are labels, not permissions.
 
 **Base profiles** (each a starting template you can customize):

@@ -82,6 +82,9 @@ Without these the code works, but parts of the trail stay empty. Steps in OPS.md
 - [ ] **Sentry** (free tier) for error alerts.
 - [ ] **Go-live date** and cutover order (section 4).
 - [ ] **Password login**: keep as a fallback or turn off once Google sign-in works.
+- [ ] **Permissions v2** ([spec 29](specs/29-permissions-v2.md)): answer Q1–Q6 in §11 (editable system
+  roles, Team overview for Members, Accounting and others' expenses, manager billable rates, custom role
+  cap, timesheet approvals timing), then build phase P1 (no user-visible change).
 
 ## 4. Cutover (once there's a date)
 - [ ] Final Harvest → Track2 sync (MIGRATION-RUNBOOK.md). Needs the production `DATABASE_URL` on a
@@ -103,7 +106,7 @@ Without these the code works, but parts of the trail stay empty. Steps in OPS.md
 
 ## 6. Phase 2 (agreed, not started)
 **Features**
-- [ ] Assigned people access (BugHerd #20, spec 28 §3.3): managers approve, report on and edit their
+- [ ] Assigned people access (BugHerd #20, spec 28 §3.3; phase P4 of spec 29): managers approve, report on and edit their
   people. Data model and admin UI already exist; the permission changes don't.
 - [x] Rich-text project notes (#24): editable on New/Edit project (2026-10-14, branch `claude/laughing-ramanujan-exgc34`).
 - [ ] Invoice message templates (#22), recurring project hours (#23).
