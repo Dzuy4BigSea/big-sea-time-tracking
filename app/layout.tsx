@@ -13,7 +13,6 @@ import { getTopBarData } from '@/lib/topbar'
 import { getModules, DEFAULT_MODULES } from '@/lib/modules'
 import { getAccountClock } from '@/lib/accountClock'
 import { DEFAULT_TIMEZONE } from '@/lib/tz'
-import { can, type PermissionProfile } from '@/modules/shared/permissions'
 
 export const metadata: Metadata = {
   title: 'Track2',
@@ -40,15 +39,18 @@ export default async function RootLayout({ children }: { children: React.ReactNo
 
   const session = await auth()
   const userId = session?.user?.id
-  const profile = (session?.user?.profile ?? 'member') as PermissionProfile
   const accountId = session?.user?.accountId
   // Independent per-request reads, in parallel. The timezone drives the top bar's default dates.
-  const [topBar, modules, clock, showInvoices] = await Promise.all([
+  // Nav gating uses the user re-read from the DB (profile + per-user overrides), like the pages do,
+  // not the profile baked into the JWT.
+  const [topBar, modules, clock, me] = await Promise.all([
     userId ? getTopBarData(userId) : Promise.resolve({ projects: [], running: null }),
     accountId ? getModules(accountId) : Promise.resolve(DEFAULT_MODULES),
     accountId ? getAccountClock(accountId) : Promise.resolve({ timezone: DEFAULT_TIMEZONE }),
-    getCurrentUser().then((me) => !!me && userCan(me, 'manage_invoices')),
+    getCurrentUser(),
   ])
+  const showInvoices = !!me && userCan(me, 'manage_invoices')
+  const showSettings = !!me && userCan(me, 'edit_account_settings')
 
   return (
     <html lang="en">
@@ -57,7 +59,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
           sidebar={
             <Sidebar
               userName={session?.user?.name ?? undefined}
-              showSettings={can({ permissionProfile: profile }, 'edit_account_settings')}
+              showSettings={showSettings}
               showInvoices={showInvoices}
               modules={modules}
             />
@@ -66,7 +68,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
             <TopBar
               projects={topBar.projects}
               running={topBar.running}
-              canManageInvoices={can({ permissionProfile: profile }, 'manage_invoices')}
+              canManageInvoices={showInvoices}
               timezone={clock.timezone}
             />
           }

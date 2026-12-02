@@ -5,6 +5,8 @@ import { accountWeekStartsOn } from '@/lib/accountPrefs'
 import { EXPORT_BATCH } from '@/lib/csvStream'
 import type { CurrentUser } from '@/lib/session'
 import { can, type PermissionProfile } from '@/modules/shared/permissions'
+import { canSeeRates, timeReadSql } from '@/modules/shared/readAccess'
+import { timeReadFilterFor } from '@/lib/timesheetSubject'
 import { defaultPeriodFor, resolveTimeframe, type TimeframeParams, type WeekStart } from '@/modules/shared/timeframe'
 import { isUninvoiced } from '@/modules/invoicing/uninvoiced'
 import { parseDetailed, detailedTimeframe } from '@/modules/reports/detailed'
@@ -33,8 +35,10 @@ const ymd = (d: Date) => new Date(d).toISOString().slice(0, 10)
 const forbidden: ExportBuild = { ok: false, status: 403, message: 'Forbidden' }
 const notFound: ExportBuild = { ok: false, status: 404, message: 'Not found' }
 
-const mayRunAccountReports = (me: CurrentUser) =>
-  can({ permissionProfile: me.permissionProfile as PermissionProfile, permissionOverrides: me.permissionOverrides }, 'run_account_reports')
+const actorOf = (me: CurrentUser) => ({ permissionProfile: me.permissionProfile as PermissionProfile, permissionOverrides: me.permissionOverrides })
+const mayRunAccountReports = (me: CurrentUser) => can(actorOf(me), 'run_account_reports')
+/** Rate / amount cells: kept as columns (stable CSV shape) but blank without view_billable_rates. */
+const moneyCell = (show: boolean, cents: number | null | undefined) => (show && cents ? (cents / 100).toFixed(2) : '')
 
 const TIME_TAB_LABEL = { clients: 'Clients', projects: 'Projects', tasks: 'Tasks', users: 'Teammates' } as const
 
@@ -45,6 +49,7 @@ const TIME_TAB_LABEL = { clients: 'Clients', projects: 'Projects', tasks: 'Tasks
 export async function timeReportExport(me: CurrentUser, sp: URLSearchParams): Promise<ExportBuild> {
   const { accountId } = me
   if (!mayRunAccountReports(me)) return forbidden
+  const rates = canSeeRates(actorOf(me))
   // Same timeframe params as the report screen (the Export link carries them); none = all time.
   const tf = resolveTimeframe(Object.fromEntries(['period', 'anchor', 'from', 'to'].map((k) => [k, sp.get(k) ?? undefined])) as TimeframeParams, {
     weekStartsOn: await accountWeekStartsOn(accountId),
@@ -83,8 +88,8 @@ export async function timeReportExport(me: CurrentUser, sp: URLSearchParams): Pr
       e.notes ?? '',
       hrs(e.minutes),
       e.isBillable ? 'yes' : 'no',
-      e.billableRateCents != null ? (e.billableRateCents / 100).toFixed(2) : '',
-      amountCents ? (amountCents / 100).toFixed(2) : '',
+      moneyCell(rates, e.billableRateCents),
+      moneyCell(rates, amountCents),
       e.project.client.currency,
       status,
     ]
@@ -134,6 +139,7 @@ export async function detailedTimeExport(me: CurrentUser, sp: URLSearchParams): 
   const f = parseDetailed('time', Object.fromEntries(sp))
   const tf = detailedTimeframe(f, { weekStartsOn: await accountWeekStartsOn(me.accountId) })
   const scope = { accountId: me.accountId, onlyUserId: canRunAll ? null : me.userId }
+  const rates = canSeeRates(actorOf(me))
 
   const toRow = (r: DetailedTimeRow) => {
     const amount = r.isBillable && r.billableRateCents ? Math.round((r.minutes / 60) * r.billableRateCents) : 0
@@ -146,8 +152,8 @@ export async function detailedTimeExport(me: CurrentUser, sp: URLSearchParams): 
       (r.minutes / 60).toFixed(2),
       r.isBillable ? 'Yes' : 'No',
       r.invoiced ? 'Yes' : 'No',
-      r.billableRateCents != null ? (r.billableRateCents / 100).toFixed(2) : '',
-      amount ? (amount / 100).toFixed(2) : '',
+      moneyCell(rates, r.billableRateCents),
+      moneyCell(rates, amount),
       r.userName,
       (r.roles ?? []).join(', '),
     ]
@@ -181,7 +187,8 @@ export async function detailedTimeExport(me: CurrentUser, sp: URLSearchParams): 
  */
 export async function profitabilityExport(me: CurrentUser, sp: URLSearchParams): Promise<ExportBuild> {
   const { accountId } = me
-  if (!mayRunAccountReports(me)) return forbidden
+  // Every column is money: needs billable rates as well as account reports.
+  if (!mayRunAccountReports(me) || !canSeeRates(actorOf(me))) return forbidden
   const tf = resolveTimeframe(Object.fromEntries(['period', 'anchor', 'from', 'to'].map((k) => [k, sp.get(k) ?? undefined])) as TimeframeParams, {
     defaultPeriod: 'week',
     weekStartsOn: await accountWeekStartsOn(accountId),
@@ -229,7 +236,9 @@ export async function profitabilityExport(me: CurrentUser, sp: URLSearchParams):
 export async function projectTasksExport(me: CurrentUser, projectId: string, sp: URLSearchParams): Promise<ExportBuild> {
   const { accountId } = me
   // Dollar amounts follow the same rule as Reports: only for people who may see billable rates.
-  const showAmounts = can({ permissionProfile: me.permissionProfile as PermissionProfile, permissionOverrides: me.permissionOverrides }, 'view_billable_rates')
+  const showAmounts = canSeeRates(actorOf(me))
+  // Rows follow the read scope: the whole project for admins / its PM, otherwise only your own time.
+  const readable = timeReadSql(await timeReadFilterFor(me), 'te')
   const [owns, account] = await Promise.all([
     prisma.project.findFirst({
       where: { id: projectId, accountId },
@@ -254,7 +263,7 @@ export async function projectTasksExport(me: CurrentUser, projectId: string, sp:
         COALESCE(SUM(te.minutes),0)::int AS mins,
         COALESCE(SUM(CASE WHEN te."isBillable" THEN te.minutes/60.0*COALESCE(te."billableRateCents",0) ELSE 0 END),0)::float8 AS bc
       FROM "TimeEntry" te JOIN "Task" t ON t.id = te."taskId" JOIN "User" u ON u.id = te."userId"
-      WHERE te."accountId" = ${accountId} AND te."projectId" = ${projectId} ${range.length ? Prisma.join(range, ' ') : Prisma.empty}
+      WHERE te."accountId" = ${accountId} AND te."projectId" = ${projectId} ${readable} ${range.length ? Prisma.join(range, ' ') : Prisma.empty}
       GROUP BY t.name, u."firstName", u."lastName" ORDER BY t.name ASC, mins DESC`
     yield rows.map((r) => {
       const base = [r.task, `${r.fn} ${r.ln}`.trim(), (Number(r.mins) / 60).toFixed(2)]

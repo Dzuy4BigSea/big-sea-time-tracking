@@ -8,6 +8,19 @@ _Last updated: 2026-10-15._
 
 **Everything still open is tracked in [OPEN-ITEMS.md](OPEN-ITEMS.md)** (Vercel settings, decisions, cutover, Chasity, phase 2).
 
+### 🔐 Permissions audit: write + read access (2026-11-05 / 2026-12-01, on `main`, not deployed)
+- **Write side:** every server action has a declared guard in `modules/shared/actionPolicy.ts`; `actionPolicy.test.ts`
+  fails on an undeclared action, a missing capability check, or a role × function mismatch. `track_own_time` is now enforced.
+- **Read side:** one rule set in `modules/shared/readAccess.ts` (time: all / managed projects / self; billable
+  rates → `view_billable_rates`; invoice / A/R money → `manage_invoices`), applied to the dashboard, reports, detailed
+  report, exports (CSV + Drive), projects, project page, clients, team, tasks, nav and the MCP budget tool.
+  `readAccess.test.ts` pins the role matrix and the wiring.
+- **Visible change for Members / PMs:** the dashboard shows only their own hours (a PM's also include projects they
+  manage) and no invoice money; reports and project pages show their own time only; amounts are hidden without
+  billable-rate access.
+- **Still open:** `approve_timesheets` isn't enforced (no approvals feature); `/clients/[id]` still loads raw time
+  entries per project (perf rule); the Permissions tab redesign (view/edit × scope, custom roles) is unstarted.
+
 ### 🧩 Project tasks managed only on Edit project (2026-10-15, branch `claude/laughing-ramanujan-exgc34`, not deployed)
 - The project detail page no longer has "Manage tasks on this project"; adding/removing tasks, billable flags and task
   rates live only on **Edit project** → Tasks card (Harvest). Spec: [03](specs/03-clients-projects-tasks.md) AC-PROJ-015.

@@ -6,6 +6,8 @@ import { formatMinutes } from '@/modules/shared/duration'
 import { isUninvoiced } from '@/modules/invoicing/uninvoiced'
 import { fixedFeeStatus } from '@/modules/invoicing/fixedFee'
 import { requireUser } from '@/lib/session'
+import { timeReadFilterFor } from '@/lib/timesheetSubject'
+import { canSeeInvoiceMoney, canSeeRates, timeReadWhere } from '@/modules/shared/readAccess'
 import { can, type PermissionProfile } from '@/modules/shared/permissions'
 import { setClientArchivedAction, deleteContactAction, toggleInvoiceRecipientAction } from '@/app/clients/actions'
 import { ConfirmSubmit } from '@/components/ConfirmSubmit'
@@ -21,8 +23,15 @@ const STATUS_STYLE: Record<string, string> = {
 }
 
 export default async function ClientDetailPage({ params }: { params: { id: string } }) {
-  const { accountId, permissionProfile, permissionOverrides } = await requireUser()
-  const canManage = can({ permissionProfile: permissionProfile as PermissionProfile, permissionOverrides }, 'manage_clients')
+  const me = await requireUser()
+  const { accountId, permissionProfile, permissionOverrides } = me
+  const actor = { permissionProfile: permissionProfile as PermissionProfile, permissionOverrides }
+  const canManage = can(actor, 'manage_clients')
+  // Tracked hours follow the read scope; invoices / A/R need manage_invoices; the uninvoiced amount
+  // (hours × rates across everyone's time) also needs billable rates and account-wide time.
+  const f = await timeReadFilterFor(me)
+  const showInvoices = canSeeInvoiceMoney(actor)
+  const showUninvoiced = showInvoices && canSeeRates(actor) && f.scope === 'all'
 
   const client = await prisma.client.findFirst({
     where: { id: params.id, accountId },
@@ -32,6 +41,7 @@ export default async function ClientDetailPage({ params }: { params: { id: strin
         orderBy: { name: 'asc' },
         include: {
           timeEntries: {
+            where: timeReadWhere(f),
             select: {
               minutes: true,
               isBillable: true,
@@ -42,13 +52,13 @@ export default async function ClientDetailPage({ params }: { params: { id: strin
           },
         },
       },
-      invoices: { orderBy: { createdAt: 'desc' } },
+      invoices: showInvoices ? { orderBy: { createdAt: 'desc' } } : { take: 0 },
     },
   })
   if (!client) notFound()
 
   // Fixed Fee projects (Harvest): uninvoiced amount = project fee − amount invoiced, not hours × rate.
-  const fees = new Map((await fixedFeeStatus(prisma, accountId, { clientId: client.id })).map((f) => [f.projectId, f.remainingCents]))
+  const fees = new Map((showUninvoiced ? await fixedFeeStatus(prisma, accountId, { clientId: client.id }) : []).map((r) => [r.projectId, r.remainingCents]))
   const projectRows = client.projects.map((p) => {
     let minutes = 0
     let uninvoicedCents = 0
@@ -96,8 +106,8 @@ export default async function ClientDetailPage({ params }: { params: { id: strin
 
       <div className="mb-6 grid gap-4 sm:grid-cols-3">
         <Stat label="Projects" value={String(client.projects.length)} />
-        <Stat label="Uninvoiced" value={formatCents(uninvoicedTotal, client.currency)} accent="text-brand-green" />
-        <Stat label="Outstanding A/R" value={formatCents(outstandingCents, client.currency)} accent="text-brand-teal" />
+        {showUninvoiced && <Stat label="Uninvoiced" value={formatCents(uninvoicedTotal, client.currency)} accent="text-brand-green" />}
+        {showInvoices && <Stat label="Outstanding A/R" value={formatCents(outstandingCents, client.currency)} accent="text-brand-teal" />}
       </div>
 
       {client.address && (
@@ -169,8 +179,8 @@ export default async function ClientDetailPage({ params }: { params: { id: strin
           <thead>
             <tr className="border-b border-gray-200 text-left text-xs uppercase tracking-wide text-gray-400">
               <th className="px-4 py-3 font-medium">Project</th>
-              <th className="px-4 py-3 text-right font-medium">Tracked</th>
-              <th className="px-4 py-3 text-right font-medium">Uninvoiced</th>
+              <th className="px-4 py-3 text-right font-medium">{f.scope === 'all' ? 'Tracked' : 'Tracked (visible to you)'}</th>
+              {showUninvoiced && <th className="px-4 py-3 text-right font-medium">Uninvoiced</th>}
             </tr>
           </thead>
           <tbody>
@@ -184,14 +194,16 @@ export default async function ClientDetailPage({ params }: { params: { id: strin
                   {!p.isActive && <span className="ml-2 text-xs text-gray-400">(archived)</span>}
                 </td>
                 <td className="px-4 py-3 text-right tabular-nums text-gray-700">{formatMinutes(p.minutes)}</td>
-                <td className="px-4 py-3 text-right tabular-nums">
-                  {p.uninvoicedCents ? formatCents(p.uninvoicedCents, client.currency) : '—'}
-                </td>
+                {showUninvoiced && (
+                  <td className="px-4 py-3 text-right tabular-nums">
+                    {p.uninvoicedCents ? formatCents(p.uninvoicedCents, client.currency) : '—'}
+                  </td>
+                )}
               </tr>
             ))}
             {projectRows.length === 0 && (
               <tr>
-                <td colSpan={3} className="px-4 py-8 text-center text-gray-400">
+                <td colSpan={showUninvoiced ? 3 : 2} className="px-4 py-8 text-center text-gray-400">
                   No projects yet.
                 </td>
               </tr>
@@ -200,6 +212,8 @@ export default async function ClientDetailPage({ params }: { params: { id: strin
         </table>
       </div>
 
+      {showInvoices && (
+      <>
       <h2 className="mb-2 text-sm font-semibold text-gray-700">Invoices</h2>
       <div className="overflow-hidden rounded-lg border border-gray-200 bg-white">
         <table className="w-full text-sm">
@@ -245,6 +259,8 @@ export default async function ClientDetailPage({ params }: { params: { id: strin
           </tbody>
         </table>
       </div>
+      </>
+      )}
     </div>
   )
 }

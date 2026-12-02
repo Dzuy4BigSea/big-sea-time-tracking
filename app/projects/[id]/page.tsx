@@ -4,6 +4,8 @@ import { Prisma } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
 import { formatCents, formatDate } from '@/lib/format'
 import { requireUser } from '@/lib/session'
+import { timeReadFilterFor } from '@/lib/timesheetSubject'
+import { canSeeInvoiceMoney, canSeeRates, seesWholeProject, timeReadSql } from '@/modules/shared/readAccess'
 import { getModules } from '@/lib/modules'
 import { BADGE_STYLES, BADGE_LABEL } from '@/lib/labels'
 import { can, type PermissionProfile } from '@/modules/shared/permissions'
@@ -76,9 +78,11 @@ export default async function ProjectDetailPage({
   params: { id: string }
   searchParams: SearchParams
 }) {
-  const { accountId, permissionProfile, permissionOverrides } = await requireUser()
+  const me = await requireUser()
+  const { accountId, permissionProfile, permissionOverrides } = me
   const perm = { permissionProfile: permissionProfile as PermissionProfile, permissionOverrides }
   const canManage = can(perm, 'manage_projects')
+  const f = await timeReadFilterFor(me)
 
   const [project, account] = await Promise.all([
     prisma.project.findFirst({ where: { id: params.id, accountId }, include: PROJECT_INCLUDE }),
@@ -86,6 +90,13 @@ export default async function ProjectDetailPage({
   ])
   if (!project) notFound()
   const pid = project.id
+  // Readers who don't see the whole project (not its PM, no account-wide access) get their own hours
+  // only. Money needs the whole project plus view_billable_rates; invoices need manage_invoices.
+  const whole = seesWholeProject(f, pid)
+  const showMoney = whole && canSeeRates(perm)
+  const showInvoices = canSeeInvoiceMoney(perm)
+  const readable = timeReadSql(f, 'TimeEntry')
+  const readableTe = timeReadSql(f, 'te')
 
   const now = new Date()
   const tab = ['tasks', 'team', 'invoices'].includes(searchParams.tab ?? '') ? searchParams.tab! : 'tasks'
@@ -105,7 +116,7 @@ export default async function ProjectDetailPage({
   const mStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1))
   const mEnd = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1))
 
-  const w = Prisma.sql`"accountId" = ${accountId} AND "projectId" = ${pid}`
+  const w = Prisma.sql`"accountId" = ${accountId} AND "projectId" = ${pid} ${readable}`
   const billableCentsSql = Prisma.sql`COALESCE(SUM(CASE WHEN "isBillable" THEN minutes/60.0*COALESCE("billableRateCents",0) ELSE 0 END),0)::float8`
 
   // Aggregates (DB-side — never load raw entries; a real project has thousands).
@@ -137,11 +148,11 @@ export default async function ProjectDetailPage({
           SELECT COALESCE(SUM(minutes),0)::int AS mins, ${billableCentsSql} AS bc
           FROM "TimeEntry" WHERE ${w} AND "spentDate" >= ${mStart} AND "spentDate" < ${mEnd}`
       : Promise.resolve([] as { mins: number; bc: number }[]),
-    prisma.$queryRaw<{ c: bigint }[]>`
+    !showMoney ? Promise.resolve([] as { c: bigint }[]) : prisma.$queryRaw<{ c: bigint }[]>`
       SELECT COALESCE(SUM(li."amountCents"),0)::bigint AS c
       FROM "InvoiceLineItem" li JOIN "Invoice" i ON i.id = li."invoiceId"
       WHERE li."accountId" = ${accountId} AND li."linkedProjectId" = ${pid} AND i.status <> 'draft'`,
-    prisma.expense.aggregate({ where: { accountId, projectId: pid }, _sum: { totalCents: true } }),
+    showMoney ? prisma.expense.aggregate({ where: { accountId, projectId: pid }, _sum: { totalCents: true } }) : Promise.resolve({ _sum: { totalCents: 0 } }),
     prisma.personCostRate.count({ where: { accountId } }),
   ])
 
@@ -153,29 +164,31 @@ export default async function ProjectDetailPage({
   // Fixed Fee (Harvest): uninvoiced amount = project fee − amount invoiced (any existing invoice,
   // drafts included); its hours stay "uninvoiced hours" and are not billed by rate.
   const isFixedFee = project.projectType === 'fixed_fee'
-  const ffStatus = isFixedFee ? (await fixedFeeStatus(prisma, accountId, { projectIds: [pid] }))[0] : undefined
+  const ffStatus = isFixedFee && showMoney ? (await fixedFeeStatus(prisma, accountId, { projectIds: [pid] }))[0] : undefined
   const uninvoicedCents = isFixedFee ? ffStatus?.remainingCents ?? 0 : Math.round(num(totals?.uc))
   const uninvoicedMin = num(totals?.um)
   const expenseCents = expenseRow._sum.totalCents ?? 0
   const ratesMissing = billableRatesMissing(project, num(totals?.norate))
 
-  const budget = budgetSummary(
+  const fullBudget = budgetSummary(
     project,
     monthly
       ? { minutes: num(monthRow[0]?.mins), billableCents: Math.round(num(monthRow[0]?.bc)) }
       : { minutes: totalMin, billableCents: Math.round(num(totals?.bc)) },
   )
+  // Budget burn needs the whole project; a fee budget is money.
+  const budget = whole && fullBudget && (fullBudget.unit !== 'money' || showMoney) ? fullBudget : null
   const fmtBudget = (v: number) => (budget?.unit === 'money' ? formatCents(v) : hrs(v))
 
   const chartMap = new Map(chart.map((r) => [r.m, r]))
   const months = MONTHS.map((_, i) => num(chartMap.get(i + 1)?.mins))
-  const monthCents = MONTHS.map((_, i) => Math.round(num(chartMap.get(i + 1)?.bc)))
+  const monthCents = MONTHS.map((_, i) => (showMoney ? Math.round(num(chartMap.get(i + 1)?.bc)) : 0))
   // Last chart month that isn't in the future (the progress line stops there).
   const chartLastIndex = chartYear < now.getUTCFullYear() ? 11 : chartYear > now.getUTCFullYear() ? -1 : now.getUTCMonth()
   const chartBudget: ChartBudget | null = budget
     ? {
         unit: budget.unit, value: budget.budget, monthly,
-        priorMinutes: num(priorRow[0]?.mins), priorCents: Math.round(num(priorRow[0]?.bc)),
+        priorMinutes: num(priorRow[0]?.mins), priorCents: showMoney ? Math.round(num(priorRow[0]?.bc)) : 0,
       }
     : null
   // Highlight the chart months that overlap the selected timeframe (the current month for All time).
@@ -254,7 +267,7 @@ export default async function ProjectDetailPage({
 
       {/* Summary cards: always all-time (Harvest) — they do not follow the timeframe below */}
       <div className="mb-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
-        <Card title="Total hours">
+        <Card title="Total hours" note={whole ? undefined : 'Your time only'}>
           <Big>{hrs(totalMin)}</Big>
           <Line label="Billable" value={hrs(billableMin)} />
           <Line label="Non-billable" value={hrs(totalMin - billableMin)} />
@@ -284,10 +297,12 @@ export default async function ProjectDetailPage({
           <Card title="Budget">
             <Big className="text-gray-400">—</Big>
             <div className="mt-1 text-xs text-gray-400">
-              {project.projectType === 'fixed_fee' && project.projectFeesCents ? `Project fee ${formatCents(project.projectFeesCents)}` : 'No budget set'}
+              {showMoney && project.projectType === 'fixed_fee' && project.projectFeesCents ? `Project fee ${formatCents(project.projectFeesCents)}` : 'No budget set'}
             </div>
           </Card>
         )}
+        {showMoney && (
+        <>
         <Card title="Internal costs">
           {/* Time cost needs person cost rates, which aren't imported from Harvest yet. */}
           <Big>{formatCents(expenseCents)}</Big>
@@ -316,11 +331,13 @@ export default async function ProjectDetailPage({
             </>
           )}
         </Card>
+        </>
+        )}
       </div>
 
       {/* Tabs (each link keeps the timeframe) */}
       <div className="mb-5 flex gap-6 border-b border-gray-200 text-sm">
-        {[{ k: 'tasks', l: 'Tasks' }, { k: 'team', l: 'Team' }, { k: 'invoices', l: 'Invoices' }].map((t) => (
+        {[{ k: 'tasks', l: 'Tasks' }, { k: 'team', l: 'Team' }, ...(showInvoices ? [{ k: 'invoices', l: 'Invoices' }] : [])].map((t) => (
           <Link key={t.k} href={qp({ tab: t.k, sort: undefined, dir: undefined })} className={`-mb-px border-b-2 pb-2 ${tab === t.k ? 'border-brand-teal font-semibold text-gray-900' : 'border-transparent text-gray-500 hover:text-gray-800'}`}>
             {t.l}
           </Link>
@@ -329,7 +346,7 @@ export default async function ProjectDetailPage({
 
       {tab === 'tasks' && (
         <TasksTab
-          project={project} accountId={accountId} tf={tf} showCosts={showCosts} canManage={canManage} ratesMissing={ratesMissing}
+          project={project} accountId={accountId} tf={tf} showCosts={showCosts} showMoney={showMoney} readable={readableTe} canManage={canManage} ratesMissing={ratesMissing}
           sort={sort} basePath={basePath} sortBase={sortBase} now={now} editHref={editHref}
           toolbarActions={<ExportMenu csvHref={exportHref} />}
           keep={{ tab, ...sortq }}
@@ -337,12 +354,12 @@ export default async function ProjectDetailPage({
       )}
       {tab === 'team' && (
         <TeamTab
-          project={project} accountId={accountId} tf={tf} showCosts={showCosts} sort={sort} basePath={basePath} sortBase={sortBase} now={now}
+          project={project} accountId={accountId} tf={tf} showCosts={showCosts} showMoney={showMoney} readable={readableTe} sort={sort} basePath={basePath} sortBase={sortBase} now={now}
           toolbarActions={canManage ? <Link href={`${editHref}#team`} className="text-sm text-brand-teal hover:underline">Manage team</Link> : null}
           keep={{ tab, ...sortq }}
         />
       )}
-      {tab === 'invoices' && (
+      {tab === 'invoices' && showInvoices && (
         <InvoicesTab
           pid={pid} clientId={project.clientId} accountId={accountId} tf={tf} basePath={basePath} now={now}
           canInvoice={can(perm, 'manage_invoices')} keep={{ tab }}
@@ -356,14 +373,14 @@ export default async function ProjectDetailPage({
  * The Tasks and Team tables both come from ONE grouped query (task × person) for the timeframe;
  * each table rolls it up along its own axis, with the other axis as expandable children.
  */
-async function taskPersonCells(accountId: string, projectId: string, tf: Timeframe): Promise<(TaskPersonCell & { userActive: boolean })[]> {
+async function taskPersonCells(accountId: string, projectId: string, tf: Timeframe, readable: Prisma.Sql): Promise<(TaskPersonCell & { userActive: boolean })[]> {
   const rows = await prisma.$queryRaw<{ tid: string; tname: string; uid: string; fn: string; ln: string; active: boolean; mins: number; bmins: number; bc: number }[]>`
     SELECT te."taskId" AS tid, t.name AS tname, te."userId" AS uid, u."firstName" AS fn, u."lastName" AS ln, u."isActive" AS active,
       COALESCE(SUM(te.minutes),0)::int AS mins,
       COALESCE(SUM(CASE WHEN te."isBillable" THEN te.minutes ELSE 0 END),0)::int AS bmins,
       COALESCE(SUM(CASE WHEN te."isBillable" THEN te.minutes/60.0*COALESCE(te."billableRateCents",0) ELSE 0 END),0)::float8 AS bc
     FROM "TimeEntry" te JOIN "Task" t ON t.id = te."taskId" JOIN "User" u ON u.id = te."userId"
-    WHERE te."accountId" = ${accountId} AND te."projectId" = ${projectId} ${rangeSql(tf, 'te."spentDate"')}
+    WHERE te."accountId" = ${accountId} AND te."projectId" = ${projectId} ${readable} ${rangeSql(tf, 'te."spentDate"')}
     GROUP BY te."taskId", t.name, te."userId", u."firstName", u."lastName", u."isActive"
     ORDER BY mins DESC`
   return rows.map((r) => ({
@@ -377,6 +394,9 @@ type TabCommon = {
   accountId: string
   tf: Timeframe
   showCosts: boolean
+  showMoney: boolean
+  /** Read-scope clause on TimeEntry alias `te` (readAccess.ts). */
+  readable: Prisma.Sql
   sort: SortState<BreakdownSortKey>
   basePath: string
   sortBase: Record<string, string | undefined>
@@ -387,9 +407,9 @@ type TabCommon = {
 
 /* ---------- Tasks tab: Billable / Non-billable tasks for the selected timeframe ---------- */
 async function TasksTab({
-  project, accountId, tf, showCosts, canManage, ratesMissing, sort, basePath, sortBase, now, toolbarActions, keep, editHref,
+  project, accountId, tf, showCosts, showMoney, readable, canManage, ratesMissing, sort, basePath, sortBase, now, toolbarActions, keep, editHref,
 }: TabCommon & { canManage: boolean; ratesMissing: boolean; editHref: string }) {
-  const cells = await taskPersonCells(accountId, project.id, tf)
+  const cells = await taskPersonCells(accountId, project.id, tf, readable)
   const managers = new Set(project.userAssignments.filter((a) => a.isProjectManager).map((a) => a.userId))
   const assignment = new Map(project.taskAssignments.map((t) => [t.taskId, t]))
 
@@ -422,7 +442,7 @@ async function TasksTab({
       <ProjectTimeframeToolbar basePath={basePath} tf={tf} keep={keep} actions={toolbarActions} now={now} />
       <ProjectTaskBreakdown
         sections={[{ title: 'Billable tasks', rows: order(billable) }, { title: 'Non-billable tasks', rows: order(nonBillable) }]}
-        showCosts={showCosts} sort={sort} basePath={basePath} query={sortBase}
+        showCosts={showCosts && showMoney} showAmounts={showMoney} sort={sort} basePath={basePath} query={sortBase}
         emptyText="No tasks on this project yet."
         fixRatesHref={canManage ? editHref : undefined}
       />
@@ -431,8 +451,8 @@ async function TasksTab({
 }
 
 /* ---------- Team tab: time per person (editing lives on the Edit page) ---------- */
-async function TeamTab({ project, accountId, tf, showCosts, sort, basePath, sortBase, now, toolbarActions, keep }: TabCommon) {
-  const cells = await taskPersonCells(accountId, project.id, tf)
+async function TeamTab({ project, accountId, tf, showCosts, showMoney, readable, sort, basePath, sortBase, now, toolbarActions, keep }: TabCommon) {
+  const cells = await taskPersonCells(accountId, project.id, tf, readable)
   const activeByUser = new Map(cells.map((c) => [c.userId, c.userActive]))
   const tracked = rollup(cells, 'person')
   const byId = new Map(tracked.map((p) => [p.id, p]))
@@ -465,7 +485,7 @@ async function TeamTab({ project, accountId, tf, showCosts, sort, basePath, sort
       <ProjectTimeframeToolbar basePath={basePath} tf={tf} keep={keep} actions={toolbarActions} now={now} />
       <ProjectTaskBreakdown
         sections={[{ title: 'Team', rows: list }]}
-        showCosts={showCosts} sort={sort} basePath={basePath} query={sortBase}
+        showCosts={showCosts && showMoney} showAmounts={showMoney} sort={sort} basePath={basePath} query={sortBase}
         emptyText="No one assigned and no time tracked in this timeframe."
       />
     </div>

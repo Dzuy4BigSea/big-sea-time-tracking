@@ -11,16 +11,12 @@
  * Harvest parity: a `self` caller asking for someone else gets `forbidden`; a `managed` caller gets
  * only what they can see plus `scope_limited: true` (empty ≠ "they logged nothing").
  */
-import { can, isCapabilityScoped, type Actor } from '@/modules/shared/permissions'
+import { can, type Actor } from '@/modules/shared/permissions'
+import { canSeeRates, timeReadScope, type ReadScope } from '@/modules/shared/readAccess'
 import { forbidden } from './errors'
 
-export type ReadScope = 'all' | 'managed' | 'self'
-
-export function timeReadScope(actor: Actor): ReadScope {
-  if (can(actor, 'view_edit_others_time')) return isCapabilityScoped(actor, 'view_edit_others_time') ? 'managed' : 'all'
-  if (can(actor, 'run_account_reports')) return 'all'
-  return 'self'
-}
+// The read model is shared with the UI (modules/shared/readAccess.ts); re-exported for the tools.
+export { canSeeRates, timeReadScope, type ReadScope }
 
 export interface UserFilter {
   /** Restrict to these users (undefined = everyone the scope allows). */
@@ -47,9 +43,4 @@ export function resolveUserFilter(scope: ReadScope, selfId: string, requested?: 
 /** Write-side: may this actor act on someone else at all (before the per-project check)? */
 export function canWriteForOthers(actor: Actor): boolean {
   return can(actor, 'view_edit_others_time')
-}
-
-/** Can the caller see billable rates / money on time and projects? */
-export function canSeeRates(actor: Actor): boolean {
-  return can(actor, 'view_billable_rates')
 }

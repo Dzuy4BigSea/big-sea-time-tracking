@@ -2,6 +2,7 @@ import Link from 'next/link'
 import { prisma } from '@/lib/prisma'
 import { formatCents } from '@/lib/format'
 import { requireUser } from '@/lib/session'
+import { canSeeInvoiceMoney } from '@/modules/shared/readAccess'
 import { can, type PermissionProfile } from '@/modules/shared/permissions'
 import { EntityChip } from '@/components/EntitySelect'
 import { LiveSearchInput } from '@/components/LiveFilters'
@@ -24,6 +25,8 @@ export default async function ClientsPage({
 }) {
   const { accountId, permissionProfile, permissionOverrides } = await requireUser()
   const canManage = can({ permissionProfile: permissionProfile as PermissionProfile, permissionOverrides }, 'manage_clients')
+  // Account-wide A/R is invoice money (manage_invoices).
+  const showAR = canSeeInvoiceMoney({ permissionProfile: permissionProfile as PermissionProfile, permissionOverrides })
 
   const status = parseClientStatus(searchParams.status)
   const q = (searchParams.q ?? '').trim()
@@ -35,7 +38,7 @@ export default async function ClientsPage({
     }),
     prisma.client.count({ where: { accountId, isActive: true } }),
     prisma.client.count({ where: { accountId, isActive: false } }),
-    prisma.$queryRaw<{ open: bigint }[]>`
+    !showAR ? Promise.resolve([] as { open: bigint }[]) : prisma.$queryRaw<{ open: bigint }[]>`
       SELECT COALESCE(SUM("totalCents" - "paidCents"),0)::bigint AS open
       FROM "Invoice" WHERE "accountId" = ${accountId} AND status::text = 'open'`,
   ])
@@ -72,9 +75,11 @@ export default async function ClientsPage({
     <div>
       <div className="mb-4 flex flex-wrap items-center gap-2">
         <h1 className="text-2xl font-semibold">Clients</h1>
-        <span className="ml-3 text-sm text-gray-500">
-          Total outstanding <span className="font-semibold text-gray-800">{formatCents(totalOutstanding)}</span>
-        </span>
+        {showAR && (
+          <span className="ml-3 text-sm text-gray-500">
+            Total outstanding <span className="font-semibold text-gray-800">{formatCents(totalOutstanding)}</span>
+          </span>
+        )}
         <div className="ml-auto flex items-center gap-2">
           {canManage && (
             <Link href="/clients/new" className="rounded bg-brand-green px-3 py-1.5 text-sm font-medium text-white hover:opacity-90">

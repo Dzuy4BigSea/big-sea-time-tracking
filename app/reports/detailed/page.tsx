@@ -22,6 +22,7 @@ export default async function DetailedTimePage({ searchParams }: { searchParams:
   const me = await requireUser()
   const canRunAll = can({ permissionProfile: me.permissionProfile as PermissionProfile, permissionOverrides: me.permissionOverrides }, 'run_account_reports')
   const scope = { accountId: me.accountId, onlyUserId: canRunAll ? null : me.userId }
+  const rates = can({ permissionProfile: me.permissionProfile as PermissionProfile, permissionOverrides: me.permissionOverrides }, 'view_billable_rates')
 
   const f = parseDetailed('time', searchParams)
   const tf = detailedTimeframe(f, { weekStartsOn: await accountWeekStartsOn(me.accountId) })
@@ -114,7 +115,7 @@ export default async function DetailedTimePage({ searchParams }: { searchParams:
               <th className="px-4 py-3 font-medium">Roles</th>
               <th className="px-4 py-3 font-medium">Person</th>
               <th className="px-4 py-3 text-right font-medium">Hours</th>
-              <th className="px-4 py-3 text-right font-medium">Billable amount</th>
+              {rates && <th className="px-4 py-3 text-right font-medium">Billable amount</th>}
             </tr>
           </thead>
           <tbody>
@@ -126,15 +127,15 @@ export default async function DetailedTimePage({ searchParams }: { searchParams:
                   <tr key={`g-${r.groupKey}`} className="border-b border-gray-200 bg-gray-50 text-gray-700">
                     <td colSpan={showDate ? 6 : 5} className="px-4 py-2 font-semibold">{g?.label ?? r.groupKey}</td>
                     <td className="px-4 py-2 text-right font-semibold tabular-nums">{hrs(g?.total ?? 0)}</td>
-                    <td />
+                    {rates && <td />}
                   </tr>
                 ),
-                <TimeRow key={r.id} r={r} showDate={showDate} />,
+                <TimeRow key={r.id} r={r} showDate={showDate} rates={rates} />,
               ]
             })}
             {data.rows.length === 0 && (
               <tr>
-                <td colSpan={8} className="px-4 py-10 text-center text-gray-400">No time entries match these filters.</td>
+                <td colSpan={rates ? 8 : 7} className="px-4 py-10 text-center text-gray-400">No time entries match these filters.</td>
               </tr>
             )}
           </tbody>
@@ -143,7 +144,7 @@ export default async function DetailedTimePage({ searchParams }: { searchParams:
               <tr className="border-t border-gray-200 font-semibold">
                 <td colSpan={showDate ? 6 : 5} className="px-4 py-3">Total</td>
                 <td className="px-4 py-3 text-right tabular-nums">{hrs(data.totalMinutes)}</td>
-                <td />
+                {rates && <td />}
               </tr>
             </tfoot>
           )}
@@ -159,7 +160,7 @@ export default async function DetailedTimePage({ searchParams }: { searchParams:
   )
 }
 
-function TimeRow({ r, showDate }: { r: DetailedTimeRow; showDate: boolean }) {
+function TimeRow({ r, showDate, rates }: { r: DetailedTimeRow; showDate: boolean; rates: boolean }) {
   const amount = r.isBillable && r.billableRateCents ? Math.round((r.minutes / 60) * r.billableRateCents) : 0
   return (
     <tr className="border-b border-gray-100 align-top last:border-0">
@@ -181,7 +182,7 @@ function TimeRow({ r, showDate }: { r: DetailedTimeRow; showDate: boolean }) {
         {!r.isBillable && <div className="text-[11px] text-gray-400">Non-billable</div>}
         {r.invoiced && <div className="text-[11px] text-gray-400">Invoiced</div>}
       </td>
-      <td className="px-4 py-2.5 text-right tabular-nums text-gray-700">{amount ? formatCents(amount) : '—'}</td>
+      {rates && <td className="px-4 py-2.5 text-right tabular-nums text-gray-700">{amount ? formatCents(amount) : '—'}</td>}
     </tr>
   )
 }

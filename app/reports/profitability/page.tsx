@@ -22,6 +22,7 @@ export default async function ProfitabilityPage({
 }) {
   // Money report: account-wide reports permission (Accounting / Executive / Admin).
   const { accountId } = await requireCapability('run_account_reports')
+  await requireCapability('view_billable_rates') // every figure here is revenue
   const sort = parseSort<SortKey>(searchParams, SORT_KEYS, { key: 'revenue', dir: 'desc' })
   // Harvest: reports open on This week (week start per account preference, Monday by default).
   const tf = resolveTimeframe(searchParams, { defaultPeriod: 'week', weekStartsOn: await accountWeekStartsOn(accountId) })

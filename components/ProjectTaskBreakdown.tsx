@@ -37,6 +37,7 @@ const PILL: Record<string, string> = {
 export function ProjectTaskBreakdown({
   sections,
   showCosts,
+  showAmounts = true,
   sort,
   basePath,
   query,
@@ -45,6 +46,8 @@ export function ProjectTaskBreakdown({
 }: {
   sections: BreakdownSection[]
   showCosts: boolean
+  /** Billable amount column; off for people without view_billable_rates. */
+  showAmounts?: boolean
   sort: SortState<BreakdownSortKey>
   basePath: string
   query: Record<string, string | null | undefined>
@@ -59,7 +62,7 @@ export function ProjectTaskBreakdown({
     (a, t) => ({ minutes: a.minutes + t.minutes, billableCents: a.billableCents + t.billableCents, costCents: a.costCents + t.costCents }),
     { minutes: 0, billableCents: 0, costCents: 0 },
   )
-  const cols = showCosts ? 4 : 3
+  const cols = 2 + (showAmounts ? 1 : 0) + (showCosts ? 1 : 0)
   // With only non-billable rows, title the header after that section instead of an empty first one.
   const headSection = visible[0]?.rows.length ? visible[0] : visible.find((s) => s.rows.length) ?? visible[0]
 
@@ -70,7 +73,7 @@ export function ProjectTaskBreakdown({
           <tr className="border-b border-gray-200 text-left text-xs uppercase tracking-wide text-gray-400">
             <SortableTh label={headSection?.title ?? 'Name'} col="name" sort={sort} hrefFor={hrefFor} />
             <SortableTh label="Hours" col="hours" sort={sort} hrefFor={hrefFor} firstDir="desc" align="right" />
-            <SortableTh label="Billable amount" col="billable" sort={sort} hrefFor={hrefFor} firstDir="desc" align="right" />
+            {showAmounts && <SortableTh label="Billable amount" col="billable" sort={sort} hrefFor={hrefFor} firstDir="desc" align="right" />}
             {showCosts && <SortableTh label="Costs" col="costs" sort={sort} hrefFor={hrefFor} firstDir="desc" align="right" />}
           </tr>
         </thead>
@@ -88,6 +91,7 @@ export function ProjectTaskBreakdown({
                   row={r}
                   isOpen={!!open[r.id]}
                   showCosts={showCosts}
+                  showAmounts={showAmounts}
                   fixRatesHref={fixRatesHref}
                   onToggle={() => setOpen((o) => ({ ...o, [r.id]: !o[r.id] }))}
                 />
@@ -105,7 +109,7 @@ export function ProjectTaskBreakdown({
             <tr className="border-t border-gray-200 font-semibold">
               <td className="px-4 py-3">Total</td>
               <td className="px-4 py-3 text-right tabular-nums">{hrs(total.minutes)}</td>
-              <td className="px-4 py-3 text-right tabular-nums">{formatCents(total.billableCents)}</td>
+              {showAmounts && <td className="px-4 py-3 text-right tabular-nums">{formatCents(total.billableCents)}</td>}
               {showCosts && <td className="px-4 py-3 text-right tabular-nums">{formatCents(total.costCents)}</td>}
             </tr>
           </tfoot>
@@ -127,9 +131,9 @@ function Pills({ pills }: { pills?: string[] }) {
 }
 
 function ExpandableRow({
-  row, isOpen, showCosts, fixRatesHref, onToggle,
+  row, isOpen, showCosts, showAmounts, fixRatesHref, onToggle,
 }: {
-  row: BreakdownRow; isOpen: boolean; showCosts: boolean; fixRatesHref?: string; onToggle: () => void
+  row: BreakdownRow; isOpen: boolean; showCosts: boolean; showAmounts: boolean; fixRatesHref?: string; onToggle: () => void
 }) {
   const expandable = row.children.length > 0
   return (
@@ -152,7 +156,7 @@ function ExpandableRow({
           </span>
         </td>
         <td className="px-4 py-2.5 text-right tabular-nums text-gray-700">{hrs(row.minutes)}</td>
-        <td className="px-4 py-2.5 text-right tabular-nums text-gray-700">
+        {showAmounts && <td className="px-4 py-2.5 text-right tabular-nums text-gray-700">
           {formatCents(row.billableCents)}
           {row.rateWarning && (
             fixRatesHref ? (
@@ -168,7 +172,7 @@ function ExpandableRow({
               <span className="ml-1 text-amber-500" title="This amount might be wrong because your project is missing billable rates.">⚠</span>
             )
           )}
-        </td>
+        </td>}
         {showCosts && <td className="px-4 py-2.5 text-right tabular-nums text-gray-500">{formatCents(row.costCents)}</td>}
       </tr>
       {isOpen &&
@@ -179,7 +183,7 @@ function ExpandableRow({
               <Pills pills={c.pills} />
             </td>
             <td className="px-4 py-1.5 text-right tabular-nums text-gray-500">{hrs(c.minutes)}</td>
-            <td className="px-4 py-1.5 text-right tabular-nums text-gray-500">{formatCents(c.billableCents)}</td>
+            {showAmounts && <td className="px-4 py-1.5 text-right tabular-nums text-gray-500">{formatCents(c.billableCents)}</td>}
             {showCosts && <td className="px-4 py-1.5 text-right tabular-nums text-gray-400">{formatCents(c.costCents)}</td>}
           </tr>
         ))}

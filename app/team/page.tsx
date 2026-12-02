@@ -2,6 +2,8 @@ import Link from 'next/link'
 import type { Prisma } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
 import { requireUser } from '@/lib/session'
+import { timeReadFilterFor } from '@/lib/timesheetSubject'
+import { timeReadWhere } from '@/modules/shared/readAccess'
 import { getAccountClock } from '@/lib/accountClock'
 import { todayIn } from '@/lib/tz'
 import { can, type PermissionProfile } from '@/modules/shared/permissions'
@@ -57,7 +59,10 @@ export default async function TeamPage({
 }: {
   searchParams: { tab?: string; q?: string; role?: string; archived?: string; week?: string }
 }) {
-  const { userId: selfId, accountId, permissionProfile, permissionOverrides } = await requireUser()
+  const me = await requireUser()
+  const { userId: selfId, accountId, permissionProfile, permissionOverrides } = me
+  // Weekly hours / utilization follow the read scope (others' time needs view_edit_others_time or reports).
+  const f = await timeReadFilterFor(me)
   await requireModule(accountId, 'team')
   const canManage = can({ permissionProfile: permissionProfile as PermissionProfile, permissionOverrides }, 'manage_people')
 
@@ -108,7 +113,7 @@ export default async function TeamPage({
       ? Promise.resolve([])
       : prisma.timeEntry.groupBy({
           by: ['userId', 'isBillable'],
-          where: { accountId, spentDate: { gte: weekStart, lt: weekEnd } },
+          where: { accountId, spentDate: { gte: weekStart, lt: weekEnd }, ...timeReadWhere(f) },
           _sum: { minutes: true },
         }),
     // Harvest's orange dot: who has a timer running right now (at most one per user, partial unique index).

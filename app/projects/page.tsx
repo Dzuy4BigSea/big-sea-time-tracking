@@ -3,6 +3,8 @@ import { prisma } from '@/lib/prisma'
 import { Prisma } from '@prisma/client'
 import { formatCents } from '@/lib/format'
 import { requireUser } from '@/lib/session'
+import { timeReadFilterFor } from '@/lib/timesheetSubject'
+import { canSeeRates, seesWholeProject, timeReadWhere } from '@/modules/shared/readAccess'
 import { can, type PermissionProfile } from '@/modules/shared/permissions'
 import { NewProjectForm } from '@/components/NewProjectForm'
 import { EntityChip } from '@/components/EntitySelect'
@@ -27,8 +29,13 @@ export default async function ProjectsPage({
 }: {
   searchParams: { status?: string; client?: string; manager?: string; q?: string; page?: string }
 }) {
-  const { accountId, permissionProfile, permissionOverrides } = await requireUser()
-  const canManage = can({ permissionProfile: permissionProfile as PermissionProfile, permissionOverrides }, 'manage_projects')
+  const me = await requireUser()
+  const { accountId, permissionProfile, permissionOverrides } = me
+  const actor = { permissionProfile: permissionProfile as PermissionProfile, permissionOverrides }
+  const canManage = can(actor, 'manage_projects')
+  // Spent hours cover only the time the viewer may read; money (fees, costs) needs billable rates.
+  const f = await timeReadFilterFor(me)
+  const rates = canSeeRates(actor)
 
   const status = ['active', 'archived', 'all'].includes(searchParams.status ?? '') ? searchParams.status! : 'active'
   const clientId = searchParams.client || ''
@@ -84,9 +91,9 @@ export default async function ProjectsPage({
   // Aggregates are bounded to this page's project ids (indexed on projectId / projectId+spentDate).
   const ids = projects.map((p) => p.id)
   const [spentAgg, spentMonthAgg, expenseAgg] = await Promise.all([
-    ids.length ? prisma.timeEntry.groupBy({ by: ['projectId'], where: { accountId, projectId: { in: ids } }, _sum: { minutes: true } }) : Promise.resolve([]),
-    ids.length ? prisma.timeEntry.groupBy({ by: ['projectId'], where: { accountId, projectId: { in: ids }, spentDate: { gte: monthStart, lt: monthEnd } }, _sum: { minutes: true } }) : Promise.resolve([]),
-    ids.length ? prisma.expense.groupBy({ by: ['projectId'], where: { accountId, projectId: { in: ids } }, _sum: { totalCents: true } }) : Promise.resolve([]),
+    ids.length ? prisma.timeEntry.groupBy({ by: ['projectId'], where: { accountId, projectId: { in: ids }, ...timeReadWhere(f) }, _sum: { minutes: true } }) : Promise.resolve([]),
+    ids.length ? prisma.timeEntry.groupBy({ by: ['projectId'], where: { accountId, projectId: { in: ids }, spentDate: { gte: monthStart, lt: monthEnd }, ...timeReadWhere(f) }, _sum: { minutes: true } }) : Promise.resolve([]),
+    ids.length && rates ? prisma.expense.groupBy({ by: ['projectId'], where: { accountId, projectId: { in: ids }, ...timeReadWhere(f) }, _sum: { totalCents: true } }) : Promise.resolve([]),
   ])
   const spentBy = new Map(spentAgg.map((r) => [r.projectId, r._sum.minutes ?? 0]))
   const spentMonthBy = new Map(spentMonthAgg.map((r) => [r.projectId, r._sum.minutes ?? 0]))
@@ -117,7 +124,7 @@ export default async function ProjectsPage({
     <div>
       <div className="mb-4 flex items-center justify-between">
         <h1 className="text-2xl font-semibold">Projects</h1>
-        <a href="/projects/export" className="text-sm text-gray-500 hover:text-brand-teal">Export CSV</a>
+        {can(actor, 'run_account_reports') && <a href="/projects/export" className="text-sm text-gray-500 hover:text-brand-teal">Export CSV</a>}
       </div>
 
       {canManage && <NewProjectForm clients={clients} entities={entities.map((e) => ({ id: e.id, name: e.name, code: e.code }))} />}
@@ -161,7 +168,7 @@ export default async function ProjectsPage({
           </thead>
           <tbody>
             {[...groups.values()].map((g) => (
-              <ClientGroup key={g.id} group={g} spentBy={spentBy} spentMonthBy={spentMonthBy} costBy={costBy} canManage={canManage} />
+              <ClientGroup key={g.id} group={g} spentBy={spentBy} spentMonthBy={spentMonthBy} costBy={costBy} canManage={canManage} f={f} rates={rates} />
             ))}
             {projects.length === 0 && (
               <tr><td colSpan={canManage ? 6 : 5} className="px-4 py-8 text-center text-gray-400">No projects match.</td></tr>
@@ -184,12 +191,15 @@ export default async function ProjectsPage({
           )}
         </nav>
       )}
-      <p className="mt-2 text-xs text-gray-400">Spent/remaining reflect all tracked time. Costs are expenses (labor cost joins once cost rates are imported).</p>
+      <p className="mt-2 text-xs text-gray-400">
+        {f.scope === 'all' ? 'Spent/remaining reflect all tracked time.' : 'Spent shows your own time, and all time on projects you manage.'}
+        {rates && ' Costs are expenses (labor cost joins once cost rates are imported).'}
+      </p>
     </div>
   )
 }
 
-function ClientGroup({ group, spentBy, spentMonthBy, costBy, canManage }: any) {
+function ClientGroup({ group, spentBy, spentMonthBy, costBy, canManage, f, rates }: any) {
   return (
     <>
       <tr className="bg-gray-50">
@@ -200,9 +210,11 @@ function ClientGroup({ group, spentBy, spentMonthBy, costBy, canManage }: any) {
       {group.projects.map((p: any) => {
         // Monthly-reset budgets track against THIS MONTH's spend; total budgets against all-time.
         const spentMin = (p.budgetResetsMonthly ? spentMonthBy.get(p.id) : spentBy.get(p.id)) ?? 0
-        const costCents = costBy.get(p.id) ?? 0
+        // Budget burn and money only for people who see the whole project (admins, its PM).
+        const whole = seesWholeProject(f, p.id)
+        const costCents = whole && rates ? costBy.get(p.id) ?? 0 : 0
         const badge = TYPE_BADGE[p.projectType] ?? TYPE_BADGE.non_billable
-        const isHours = HOURS_BUDGETS.has(p.budgetMethod) && p.budgetValue
+        const isHours = whole && HOURS_BUDGETS.has(p.budgetMethod) && p.budgetValue
         const budgetMin = isHours ? p.budgetValue : 0
         const pctSpent = budgetMin ? Math.min(100, Math.round((spentMin / budgetMin) * 100)) : 0
         const remainingMin = budgetMin ? budgetMin - spentMin : 0
@@ -218,7 +230,7 @@ function ClientGroup({ group, spentBy, spentMonthBy, costBy, canManage }: any) {
               {p.entity && <span className="ml-2"><EntityChip code={p.entity.code} name={p.entity.name} /></span>}
             </td>
             <td className="px-4 py-3 text-right tabular-nums text-gray-600">
-              {isHours ? hours(budgetMin) : p.budgetMethod === 'fee_total' && p.budgetValue ? formatCents(p.budgetValue) : p.projectFeesCents ? formatCents(p.projectFeesCents) : '—'}
+              {isHours ? hours(budgetMin) : !(whole && rates) ? '—' : p.budgetMethod === 'fee_total' && p.budgetValue ? formatCents(p.budgetValue) : p.projectFeesCents ? formatCents(p.projectFeesCents) : '—'}
               {p.budgetResetsMonthly && <span title="Monthly budget (resets)" className="ml-1 text-gray-400">↻</span>}
             </td>
             <td className="px-4 py-3">

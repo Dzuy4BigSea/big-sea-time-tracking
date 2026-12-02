@@ -4,6 +4,8 @@ import { prisma } from '@/lib/prisma'
 import { formatCents } from '@/lib/format'
 import { startOfWeek, addDays } from '@/lib/week'
 import { requireUser } from '@/lib/session'
+import { actorOf, timeReadFilterFor } from '@/lib/timesheetSubject'
+import { canSeeInvoiceMoney, canSeeRates, seesWholeProject, timeReadSql, timeReadWhere, type TimeReadFilter } from '@/modules/shared/readAccess'
 import { getAccountClock } from '@/lib/accountClock'
 import { todayIn } from '@/lib/tz'
 import { fixedFeeStatus } from '@/modules/invoicing/fixedFee'
@@ -16,16 +18,26 @@ const RECENT_PROJECT_DAYS = 60
 const startOfMonth = (d: Date) => new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1))
 const hrs = (minutes: number) => (minutes / 60).toLocaleString(undefined, { maximumFractionDigits: 2 })
 
-async function sumHours(accountId: string, gte: Date, lte: Date): Promise<number> {
+async function sumHours(accountId: string, gte: Date, lte: Date, f: TimeReadFilter): Promise<number> {
   const r = await prisma.timeEntry.aggregate({
-    where: { accountId, spentDate: { gte, lte } },
+    where: { accountId, spentDate: { gte, lte }, ...timeReadWhere(f) },
     _sum: { minutes: true },
   })
   return r._sum.minutes ?? 0
 }
 
+const none = <T,>(v: T) => Promise.resolve(v)
+
 export default async function HomePage() {
-  const { accountId } = await requireUser()
+  const me = await requireUser()
+  const { accountId } = me
+  // Hours follow the person's read scope (all / managed projects / own); invoice money needs
+  // manage_invoices, and the uninvoiced total (billable rates × hours) also view_billable_rates.
+  const actor = actorOf(me)
+  const f = await timeReadFilterFor(me)
+  const showMoney = canSeeInvoiceMoney(actor)
+  const showUninvoiced = showMoney && canSeeRates(actor)
+  const ownCapacity = f.scope !== 'all'
   // "Today" is the account's calendar day (Account.timezone), not the server's UTC day.
   const { timezone, weekStartsOn } = await getAccountClock(accountId)
   const today = todayIn(timezone)
@@ -43,13 +55,13 @@ export default async function HomePage() {
   // entries / 7.8k invoices). One scalar/row per widget instead of pulling + reducing in JS.
   const [minToday, minYesterday, minWeek, minLastWeek, minMonth, minLastMonth, invAgg, uninvTimeAgg, uninvExpenses, recurring, retainers, capacityAgg, activeRaw] =
     await Promise.all([
-      sumHours(accountId, today, today),
-      sumHours(accountId, yesterday, yesterday),
-      sumHours(accountId, weekStart, farFuture),
-      sumHours(accountId, lastWeekStart, lastWeekEnd),
-      sumHours(accountId, monthStart, farFuture),
-      sumHours(accountId, lastMonthStart, lastMonthEnd),
-      prisma.$queryRaw<{ outstanding: bigint; paid: bigint; month: bigint; overdue: bigint }[]>`
+      sumHours(accountId, today, today, f),
+      sumHours(accountId, yesterday, yesterday, f),
+      sumHours(accountId, weekStart, farFuture, f),
+      sumHours(accountId, lastWeekStart, lastWeekEnd, f),
+      sumHours(accountId, monthStart, farFuture, f),
+      sumHours(accountId, lastMonthStart, lastMonthEnd, f),
+      !showMoney ? none([]) : prisma.$queryRaw<{ outstanding: bigint; paid: bigint; month: bigint; overdue: bigint }[]>`
         SELECT
           COALESCE(SUM(CASE WHEN status::text = 'open' THEN "totalCents" - "paidCents" ELSE 0 END),0)::bigint AS outstanding,
           COALESCE(SUM("paidCents"),0)::bigint AS paid,
@@ -60,30 +72,34 @@ export default async function HomePage() {
       // (Postgres b-trees index NULLs), so this reads only the not-yet-invoiced rows, not the history.
       // Fixed Fee projects are not billed by hours × rate (Harvest): their time is left out here and
       // their remaining fee (fee − invoiced, active projects) is added below.
-      prisma.$queryRaw<{ c: number }[]>`
+      !showUninvoiced ? none([]) : prisma.$queryRaw<{ c: number }[]>`
         SELECT COALESCE(SUM(te.minutes/60.0 * COALESCE(te."billableRateCents",0)),0)::float8 AS c
         FROM "TimeEntry" te JOIN "Project" p ON p.id = te."projectId"
         WHERE te."accountId" = ${accountId} AND te."isBillable" AND NOT te."isRunning" AND te."invoiceLineItemId" IS NULL
           AND te."lockState"::text <> 'invoiced' AND p."projectType"::text <> 'fixed_fee'`,
-      prisma.expense.findMany({
-        where: { accountId, isBillable: true, invoiceLineItemId: null, lockState: { not: 'invoiced' } },
-        select: { totalCents: true, markupPercent: true },
-      }),
-      prisma.recurringInvoiceProfile.findMany({ where: { accountId, status: 'active' }, select: { nextIssueDate: true } }),
-      prisma.retainer.findMany({ where: { accountId, status: 'ongoing' }, select: { balanceCents: true } }),
-      prisma.user.aggregate({ where: { accountId, isActive: true }, _sum: { capacityHoursPerWeek: true } }),
+      !showUninvoiced
+        ? none([])
+        : prisma.expense.findMany({
+            where: { accountId, isBillable: true, invoiceLineItemId: null, lockState: { not: 'invoiced' } },
+            select: { totalCents: true, markupPercent: true },
+          }),
+      !showMoney ? none([]) : prisma.recurringInvoiceProfile.findMany({ where: { accountId, status: 'active' }, select: { nextIssueDate: true } }),
+      !showMoney ? none([]) : prisma.retainer.findMany({ where: { accountId, status: 'ongoing' }, select: { balanceCents: true } }),
+      // Utilization: the whole team's capacity for account-wide readers, otherwise the person's own.
+      prisma.user.aggregate({ where: { accountId, isActive: true, ...(ownCapacity ? { id: me.userId } : {}) }, _sum: { capacityHoursPerWeek: true } }),
       prisma.$queryRaw<{ id: string; name: string; code: string | null; client: string; budgetMethod: string; budgetValue: number | null; spent: number; last: Date }[]>`
         WITH recent AS (
           -- The 5 projects with the latest time, from a bounded (accountId, spentDate) index range.
           SELECT te."projectId", MAX(te."spentDate") AS last
           FROM "TimeEntry" te
-          WHERE te."accountId" = ${accountId} AND te."spentDate" >= ${recentCutoff}
+          WHERE te."accountId" = ${accountId} AND te."spentDate" >= ${recentCutoff} ${timeReadSql(f, 'te')}
           GROUP BY te."projectId"
           ORDER BY MAX(te."spentDate") DESC LIMIT 5
         )
         SELECT p.id, p.name, p.code, c.name AS client, p."budgetMethod" AS "budgetMethod", p."budgetValue" AS "budgetValue",
-          -- All-time spent for just those 5 projects (TimeEntry_projectId_spentDate_idx).
-          COALESCE((SELECT SUM(t.minutes) FROM "TimeEntry" t WHERE t."projectId" = p.id), 0)::int AS spent, r.last
+          -- All-time spent for just those 5 projects (TimeEntry_projectId_spentDate_idx), limited to
+          -- the rows the viewer may read (whole project for admins / its PM, else their own hours).
+          COALESCE((SELECT SUM(t.minutes) FROM "TimeEntry" t WHERE t."projectId" = p.id ${timeReadSql(f, 't')}), 0)::int AS spent, r.last
         FROM recent r JOIN "Project" p ON p.id = r."projectId" JOIN "Client" c ON c.id = p."clientId"
         ORDER BY r.last DESC`,
     ])
@@ -97,13 +113,16 @@ export default async function HomePage() {
   const recurringDue = recurring.filter((r) => r.nextIssueDate && utcMidnight(r.nextIssueDate) <= today).length
   const retainerBalance = retainers.reduce((s, r) => s + r.balanceCents, 0)
 
-  const fixedFees = await fixedFeeStatus(prisma, accountId, { activeOnly: true })
+  const fixedFees = showUninvoiced ? await fixedFeeStatus(prisma, accountId, { activeOnly: true }) : []
   const uninvoicedCents =
     Math.round(Number(uninvTimeAgg[0]?.c ?? 0)) +
     fixedFees.reduce((s, f) => s + f.remainingCents, 0) +
     uninvExpenses.reduce((s, e) => s + Math.round(e.totalCents * (1 + (e.markupPercent ? Number(e.markupPercent) : 0) / 100)), 0)
   const capacityHours = Number(capacityAgg._sum.capacityHoursPerWeek ?? 0)
-  const utilization = capacityHours > 0 ? Math.round((minWeek / 60 / capacityHours) * 100) : null
+  // Own capacity is compared with own hours (a PM's week total also includes their projects' time).
+  const ownWeekMinutes =
+    f.scope === 'managed' ? await sumHours(accountId, weekStart, farFuture, { ...f, scope: 'self' }) : minWeek
+  const utilization = capacityHours > 0 ? Math.round(((ownCapacity ? ownWeekMinutes : minWeek) / 60 / capacityHours) * 100) : null
 
   const activeProjects = activeRaw.map((p) => ({ ...p, spent: Number(p.spent) }))
 
@@ -113,25 +132,31 @@ export default async function HomePage() {
 
       {/* KPI widgets */}
       <div className="mb-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <Link href="/invoices?view=all" className="rounded-lg border border-gray-200 bg-white p-4 hover:border-brand-teal">
-          <div className="text-xs uppercase tracking-wide text-gray-400">Uninvoiced</div>
-          <div className="mt-1 text-2xl font-semibold text-brand-green">{formatCents(uninvoicedCents)}</div>
-          <div className="mt-0.5 text-xs text-gray-400">billable time, fixed fees + expenses waiting</div>
-        </Link>
-        <Link href="/reports/receivables" className="rounded-lg border border-gray-200 bg-white p-4 hover:border-brand-teal">
-          <div className="text-xs uppercase tracking-wide text-gray-400">Overdue</div>
-          <div className={`mt-1 text-2xl font-semibold ${overdueCents > 0 ? 'text-red-600' : 'text-gray-900'}`}>{formatCents(overdueCents)}</div>
-          <div className="mt-0.5 text-xs text-gray-400">past due, unpaid</div>
-        </Link>
+        {showUninvoiced && (
+          <Link href="/invoices?view=all" className="rounded-lg border border-gray-200 bg-white p-4 hover:border-brand-teal">
+            <div className="text-xs uppercase tracking-wide text-gray-400">Uninvoiced</div>
+            <div className="mt-1 text-2xl font-semibold text-brand-green">{formatCents(uninvoicedCents)}</div>
+            <div className="mt-0.5 text-xs text-gray-400">billable time, fixed fees + expenses waiting</div>
+          </Link>
+        )}
+        {showMoney && (
+          <>
+            <Link href="/reports/receivables" className="rounded-lg border border-gray-200 bg-white p-4 hover:border-brand-teal">
+              <div className="text-xs uppercase tracking-wide text-gray-400">Overdue</div>
+              <div className={`mt-1 text-2xl font-semibold ${overdueCents > 0 ? 'text-red-600' : 'text-gray-900'}`}>{formatCents(overdueCents)}</div>
+              <div className="mt-0.5 text-xs text-gray-400">past due, unpaid</div>
+            </Link>
+            <div className="rounded-lg border border-gray-200 bg-white p-4">
+              <div className="text-xs uppercase tracking-wide text-gray-400">Outstanding A/R</div>
+              <div className="mt-1 text-2xl font-semibold">{formatCents(outstanding)}</div>
+              <div className="mt-0.5 text-xs text-gray-400">all open invoices</div>
+            </div>
+          </>
+        )}
         <div className="rounded-lg border border-gray-200 bg-white p-4">
-          <div className="text-xs uppercase tracking-wide text-gray-400">Outstanding A/R</div>
-          <div className="mt-1 text-2xl font-semibold">{formatCents(outstanding)}</div>
-          <div className="mt-0.5 text-xs text-gray-400">all open invoices</div>
-        </div>
-        <div className="rounded-lg border border-gray-200 bg-white p-4">
-          <div className="text-xs uppercase tracking-wide text-gray-400">Utilization this week</div>
+          <div className="text-xs uppercase tracking-wide text-gray-400">{ownCapacity ? 'Your utilization this week' : 'Utilization this week'}</div>
           <div className="mt-1 text-2xl font-semibold">{utilization != null ? `${utilization}%` : '—'}</div>
-          <div className="mt-0.5 text-xs text-gray-400">{hrs(minWeek)}h of {capacityHours || '—'}h capacity</div>
+          <div className="mt-0.5 text-xs text-gray-400">{hrs(ownCapacity ? ownWeekMinutes : minWeek)}h of {capacityHours || '—'}h capacity</div>
         </div>
       </div>
 
@@ -150,6 +175,7 @@ export default async function HomePage() {
           </Link>
         </Card>
 
+        {showMoney && (
         <Card title="Invoice summary">
           <dl className="grid grid-cols-2 gap-x-6 gap-y-3">
             <Stat label="Amount outstanding" value={formatCents(outstanding)} accent="text-red-600" />
@@ -160,7 +186,9 @@ export default async function HomePage() {
             Go to invoices →
           </Link>
         </Card>
+        )}
 
+        {showMoney && (
         <Card title="Recurring & retainers">
           <dl className="grid grid-cols-2 gap-x-6 gap-y-3">
             <Stat label="Active recurring" value={String(recurring.length)} />
@@ -173,6 +201,7 @@ export default async function HomePage() {
             <Link href="/retainers" className="text-blue-600 hover:underline">Retainers →</Link>
           </div>
         </Card>
+        )}
       </div>
 
       <div className="mb-2 flex items-baseline justify-between">
@@ -193,7 +222,9 @@ export default async function HomePage() {
           </thead>
           <tbody>
             {activeProjects.map((p) => {
-              const hoursBudget = p.budgetMethod.startsWith('hours') && p.budgetValue ? p.budgetValue : null
+              // Budget burn only for people who see the whole project; others get their own hours.
+              const whole = seesWholeProject(f, p.id)
+              const hoursBudget = whole && p.budgetMethod.startsWith('hours') && p.budgetValue ? p.budgetValue : null
               const remaining = hoursBudget != null ? hoursBudget - p.spent : null
               const pct = hoursBudget ? Math.min(100, Math.round((p.spent / hoursBudget) * 100)) : null
               const over = remaining != null && remaining < 0
@@ -207,7 +238,9 @@ export default async function HomePage() {
                     </Link>
                   </td>
                   <td className="px-4 py-3 text-right tabular-nums text-gray-500">{hoursBudget ? `${hrs(hoursBudget)}h` : '—'}</td>
-                  <td className="px-4 py-3 text-right tabular-nums text-gray-700">{hrs(p.spent)}h</td>
+                  <td className="px-4 py-3 text-right tabular-nums text-gray-700">
+                    {hrs(p.spent)}h{!whole && <span className="ml-1 text-xs text-gray-400">(yours)</span>}
+                  </td>
                   <td className="px-4 py-3">
                     {hoursBudget != null ? (
                       <div className="flex items-center justify-end gap-2">

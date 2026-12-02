@@ -20,6 +20,7 @@ type SortKey = (typeof SORT_KEYS)[number]
 export default async function ReceivablesPage({ searchParams }: { searchParams: { sort?: string; dir?: string } }) {
   // Money report: account-wide reports permission (Accounting / Executive / Admin).
   const { accountId } = await requireCapability('run_account_reports')
+  await requireCapability('manage_invoices') // open invoice balances
   const sort = parseSort<SortKey>(searchParams, SORT_KEYS, { key: 'total', dir: 'desc' })
   const sortHref = (s: SortState<SortKey>) => buildHref('/reports/receivables', { sort: s.key, dir: s.dir })
   const invoices = await prisma.invoice.findMany({

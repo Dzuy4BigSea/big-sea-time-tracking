@@ -13,6 +13,8 @@ import { filterFingerprint, offsetFromCursor, encodeCursor } from '@/modules/mcp
 import { normalizeForSearch } from '@/modules/mcp/search'
 import { amountOf, centsFromAmount, hoursOf, ymdOf } from '@/modules/mcp/format'
 import { canSeeRates } from '@/modules/mcp/scope'
+import { seesWholeProject, timeReadSql } from '@/modules/shared/readAccess'
+import { timeReadFilterFor } from '@/lib/timesheetSubject'
 import { requireCap, limitOf, MAX_LIMIT, type Tool, type McpContext } from '../context'
 
 // ---------------------------------------------------------------------------
@@ -144,7 +146,7 @@ const listProjects: Tool = {
 const getProjectBudget: Tool = {
   name: 'get_project_budget',
   description:
-    'Return budget configuration and current usage for a project. `scope` states whether `hours_spent`/`money_spent` cover the `current_month` (monthly-reset budgets) or `lifetime` — read it before comparing usage to a budget (`period` carries the same value). `budget_by`: none | project (total hours) | task (hours per task) | person (hours per person) | project_cost (total fee budget) | cost (internal cost budget; usage not computed). For hours budgets `budget` is hours; for fee budgets it is money in `billing_currency_code` and follows billable-rate visibility. `money_spent_status` says why `money_spent` is null (`not_applicable`, `hidden`, `visible`). Fixed-fee projects also report `fee`, `fee_invoiced` and `fee_remaining` (rate-gated).',
+    'Return budget configuration and current usage for a project. `scope` states whether `hours_spent`/`money_spent` cover the `current_month` (monthly-reset budgets) or `lifetime` — read it before comparing usage to a budget (`period` carries the same value). `budget_by`: none | project (total hours) | task (hours per task) | person (hours per person) | project_cost (total fee budget) | cost (internal cost budget; usage not computed). For hours budgets `budget` is hours; for fee budgets it is money in `billing_currency_code` and follows billable-rate visibility. `money_spent_status` says why `money_spent` is null (`not_applicable`, `hidden`, `visible`). Fixed-fee projects also report `fee`, `fee_invoiced` and `fee_remaining` (rate-gated). `scope_limited: true` means the caller only sees their own time on this project (not its manager, no account-wide access): hours are theirs alone and budget figures are null.',
   inputSchema: obj({ project_id: id('Project id.') }, ['project_id']),
   write: false,
   async handler(args, ctx) {
@@ -153,7 +155,11 @@ const getProjectBudget: Tool = {
       where: { id: p.id },
       select: { budgetMethod: true, budgetValue: true, budgetResetsMonthly: true, budgetAlertPercent: true },
     })
-    const rates = canSeeRates(ctx.actor)
+    // Callers who don't see the whole project (not its PM, no account-wide access) get only their own
+    // hours, and no budget burn or money (same rule as the project page; scope_limited says so).
+    const readFilter = await timeReadFilterFor(ctx.user)
+    const whole = seesWholeProject(readFilter, p.id)
+    const rates = canSeeRates(ctx.actor) && whole
     const monthly = full.budgetResetsMonthly
     let from: Date | null = null
     if (monthly) {
@@ -165,7 +171,7 @@ const getProjectBudget: Tool = {
         SUM(CASE WHEN te."isBillable" THEN te.minutes ELSE 0 END)::int AS bmin,
         SUM(CASE WHEN te."isBillable" THEN te.minutes/60.0*COALESCE(te."billableRateCents",0) ELSE 0 END)::float8 AS bcents
       FROM "TimeEntry" te
-      WHERE te."accountId" = ${ctx.user.accountId} AND te."projectId" = ${p.id}
+      WHERE te."accountId" = ${ctx.user.accountId} AND te."projectId" = ${p.id} ${timeReadSql(readFilter, 'te')}
         ${from ? Prisma.sql`AND te."spentDate" >= ${from}` : Prisma.empty}`
     const minutes = Number(agg?.minutes ?? 0)
     const isHours = ['hours_total', 'hours_per_task', 'hours_per_person'].includes(full.budgetMethod)
@@ -173,7 +179,7 @@ const getProjectBudget: Tool = {
     const moneyStatus = full.budgetMethod !== 'fee_total' ? 'not_applicable' : rates ? 'visible' : 'hidden'
     let budget: number | null = null
     if (full.budgetValue != null) {
-      if (isHours) budget = hoursOf(full.budgetValue)
+      if (isHours && whole) budget = hoursOf(full.budgetValue)
       else if (isMoney && rates) budget = amountOf(full.budgetValue)
     }
     const out: Record<string, unknown> = {
@@ -184,6 +190,7 @@ const getProjectBudget: Tool = {
       notify_when_over_budget: full.budgetAlertPercent != null,
       over_budget_notification_percentage: full.budgetAlertPercent,
       scope: monthly ? 'current_month' : 'lifetime',
+      scope_limited: !whole,
       period: monthly ? 'current_month' : 'lifetime',
       hours_spent: hoursOf(minutes),
       billable_hours_spent: hoursOf(Number(agg?.bmin ?? 0)),

@@ -9,7 +9,18 @@ import { prisma } from '@/lib/prisma'
 import type { CurrentUser } from '@/lib/session'
 import type { Actor, PermissionProfile } from '@/modules/shared/permissions'
 import { can, isCapabilityScoped } from '@/modules/shared/permissions'
+import { timeReadScope, type TimeReadFilter } from '@/modules/shared/readAccess'
 import { canActFor, canActForOthers, LOGGABLE_PROJECT_WHERE } from '@/modules/time/actingFor'
+
+/**
+ * Whose time and expenses `current` may read on pages, reports and exports (modules/shared/readAccess.ts).
+ * Spread `timeReadWhere(f)` into Prisma queries or append `timeReadSql(f)` to raw SQL.
+ */
+export async function timeReadFilterFor(current: CurrentUser): Promise<TimeReadFilter> {
+  const scope = timeReadScope(actorOf(current))
+  const managedProjectIds = scope === 'managed' ? await managedProjectIdList(current.accountId, current.userId) : []
+  return { scope, userId: current.userId, managedProjectIds: [...managedProjectIds] }
+}
 
 /**
  * Per-request memoisation (React `cache`): the root layout's top bar and the page both ask for the same

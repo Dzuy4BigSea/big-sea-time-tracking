@@ -6,6 +6,8 @@ import { formatCents } from '@/lib/format'
 import { ReportsTabs } from '@/components/ReportsTabs'
 import { requireUser } from '@/lib/session'
 import { can, type PermissionProfile } from '@/modules/shared/permissions'
+import { timeReadSql } from '@/modules/shared/readAccess'
+import { timeReadFilterFor } from '@/lib/timesheetSubject'
 import { ReportTimeframe } from '@/components/ReportTimeframe'
 import { SortableTh } from '@/components/SortableTh'
 import { ExportMenu } from '@/components/ExportMenu'
@@ -72,7 +74,9 @@ export default async function ReportsPage({
   // Aggregate in the DB (never load raw entries — 388k rows). Metric expressions are shared;
   // only the grouping key/label/join differ per dimension. Every query joins Project `p` so the
   // "Active projects only" filter applies to all tabs.
+  // Whose time: account-wide, own + managed projects (PM), or own only (Member) — readAccess.ts.
   const filter = Prisma.sql`te."accountId" = ${accountId}
+    ${timeReadSql(await timeReadFilterFor(me), 'te')}
     ${from ? Prisma.sql`AND te."spentDate" >= ${from}` : Prisma.empty}
     ${till ? Prisma.sql`AND te."spentDate" <= ${till}` : Prisma.empty}
     ${activeOnly ? Prisma.sql`AND p."isActive" = true AND p."archivedAt" IS NULL` : Prisma.empty}`
